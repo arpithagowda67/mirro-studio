@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-navy: #14213d;
+  --color-navy-soft: #24365e;
+  --color-paper: #faf8f4;
+  --color-line: #e5e2dc;
+  --color-muted: #6b7080;
+}
+
+body {
+  @apply bg-paper text-navy antialiased;
+}

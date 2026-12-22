@@ -1,0 +1,38 @@
+{
+  "name": "mirro",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,worker,web -c blue,magenta,green \"npm:dev:server\" \"npm:dev:worker\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w @mirro/server",
+    "dev:worker": "npm run dev -w @mirro/worker",
+    "dev:web": "npm run dev -w @mirro/web",
+    "build": "npm run build -w @mirro/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "db:start": "node scripts/db.mjs start",
+    "db:stop": "node scripts/db.mjs stop",
+    "db:generate": "npm run generate -w @mirro/db",
+    "db:migrate": "npm run migrate -w @mirro/db",
+    "db:deploy": "npm run deploy -w @mirro/db"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true
+  }
+}
