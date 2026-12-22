@@ -1,45 +1,78 @@
-import { CircleAlert, CircleCheck, LoaderCircle, PenTool } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Plus } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router";
+import { BoardList } from "../components/BoardList.tsx";
+import { NameDialog } from "../components/NameDialog.tsx";
+import { Button, ErrorNote, Loading } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
+import { roleLabel, type Role } from "../lib/roles.ts";
+import { useSession } from "../lib/session.ts";
+import { useLoad } from "../lib/useLoad.ts";
 
-type Status = "checking" | "online" | "offline";
-
-const statusView = {
-  checking: { icon: LoaderCircle, text: "Connecting to the server", className: "text-muted" },
-  online: { icon: CircleCheck, text: "Server and database are connected", className: "text-emerald-700" },
-  offline: { icon: CircleAlert, text: "The server can't be reached", className: "text-red-700" },
-};
+export interface Workspace {
+  id: string;
+  name: string;
+  role: Role;
+}
 
 export function HomePage() {
-  const [status, setStatus] = useState<Status>("checking");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api("/health", { signal: controller.signal })
-      .then(() => setStatus("online"))
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("offline");
-      });
-    return () => controller.abort();
-  }, []);
-
-  const { icon: Icon, text, className } = statusView[status];
+  const user = useSession((state) => state.user)!;
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b border-line bg-white px-6 py-4">
-        <span className="flex items-center gap-2 font-semibold">
-          <PenTool size={20} aria-hidden /> Mirro Studio
-        </span>
-      </header>
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-20">
-        <h1 className="text-4xl font-semibold tracking-tight">Think together on one canvas</h1>
-        <p className="mt-4 text-lg text-muted">
-          A shared whiteboard for retros, brainstorms and system design.
-        </p>
-        <p role="status" className={`mt-10 flex items-center gap-2 text-sm ${className}`}>
-          <Icon size={18} aria-hidden /> {text}
-        </p>
-      </main>
+    <div className="space-y-12">
+      <h1 className="text-3xl font-semibold tracking-tight">Welcome, {user.name}</h1>
+      <section>
+        <h2 className="mb-4 text-lg font-semibold">Recent boards</h2>
+        <BoardList emptyText="No boards yet. Open a workspace below to create one." />
+      </section>
+      <Workspaces />
     </div>
+  );
+}
+
+function Workspaces() {
+  const navigate = useNavigate();
+  const { data, error } = useLoad<{ workspaces: Workspace[] }>("/workspaces");
+  const [creating, setCreating] = useState(false);
+
+  return (
+    <section>
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <h2 className="text-lg font-semibold">Workspaces</h2>
+        <Button variant="secondary" onClick={() => setCreating(true)}>
+          <Plus size={16} aria-hidden /> New workspace
+        </Button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      {!data && !error && <Loading />}
+      {data?.workspaces.length === 0 && (
+        <p className="text-sm text-muted">You aren't in any workspace. Create one to start making boards.</p>
+      )}
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {data?.workspaces.map((workspace) => (
+          <li key={workspace.id}>
+            <Link
+              to={`/workspaces/${workspace.id}`}
+              className="block rounded-2xl border border-line bg-white p-5 transition-colors hover:border-navy/40"
+            >
+              <span className="block truncate font-medium">{workspace.name}</span>
+              <span className="mt-1 block text-sm text-muted">{roleLabel[workspace.role]}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {creating && (
+        <NameDialog
+          title="New workspace"
+          label="Workspace name"
+          action="Create workspace"
+          maxLength={80}
+          onClose={() => setCreating(false)}
+          onSave={async (name) => {
+            const { workspace } = await api<{ workspace: Workspace }>("/workspaces", "POST", { name });
+            void navigate(`/workspaces/${workspace.id}`);
+          }}
+        />
+      )}
+    </section>
   );
 }

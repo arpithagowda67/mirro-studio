@@ -40,6 +40,8 @@ model User {
   email        String   @unique
   name         String
   passwordHash String
+  /// Raised on password change; tokens carrying an older number stop working.
+  tokenVersion Int      @default(0)
   color        String
   createdAt    DateTime @default(now())
 

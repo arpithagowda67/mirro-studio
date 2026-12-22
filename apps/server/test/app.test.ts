@@ -1,33 +1,11 @@
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, type PrismaClient } from "@mirro/db";
-import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
-
-const testUrl = process.env.TEST_DATABASE_URL;
-if (!testUrl) throw new Error("TEST_DATABASE_URL is required to run the tests");
-
-async function start(databaseUrl: string) {
-  const config = loadConfig({ DATABASE_URL: databaseUrl, WEB_ORIGIN: "http://web.test" });
-  const db: PrismaClient = createDb(databaseUrl);
-  const app = createApp({ config, db, log: pino({ level: "silent" }) });
-  const server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, () => resolve(s));
-  });
-  const url = `http://localhost:${(server.address() as AddressInfo).port}`;
-  const stop = async () => {
-    await new Promise((resolve) => server.close(resolve));
-    await db.$disconnect();
-  };
-  return { url, stop };
-}
+import { startApi, type TestApi } from "./helpers.ts";
 
 describe("API shell", () => {
-  let api: Awaited<ReturnType<typeof start>>;
+  let api: TestApi;
   beforeAll(async () => {
-    api = await start(testUrl);
+    api = await startApi();
   });
   afterAll(() => api.stop());
 
@@ -44,10 +22,13 @@ describe("API shell", () => {
     expect(other.headers.get("access-control-allow-origin")).toBeNull();
   });
 
+  it("asks visitors to sign in before revealing which routes exist", async () => {
+    expect((await api.call("GET", "/nope")).status).toBe(401);
+  });
+
   it("returns JSON for unknown routes and malformed bodies", async () => {
-    const missing = await fetch(`${api.url}/api/nope`);
-    expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: "Not found" });
+    const { token } = await api.register();
+    expect(await api.call("GET", "/nope", token)).toEqual({ status: 404, body: { error: "Not found" } });
     const bad = await fetch(`${api.url}/api/nope`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -58,13 +39,13 @@ describe("API shell", () => {
 });
 
 it("reports 503 when the database is unreachable", async () => {
-  const api = await start("postgresql://nobody:x@localhost:1/none");
+  const api = await startApi("postgresql://nobody:x@localhost:1/none");
   const res = await fetch(`${api.url}/api/health`);
   expect(res.status).toBe(503);
   await api.stop();
 });
 
 it("names missing variables without printing values", () => {
-  expect(() => loadConfig({ PORT: "secret-value" })).toThrow(/DATABASE_URL, PORT/);
+  expect(() => loadConfig({ PORT: "secret-value" })).toThrow(/DATABASE_URL, JWT_SECRET, PORT/);
   expect(() => loadConfig({ PORT: "secret-value" })).not.toThrow(/secret-value/);
 });
