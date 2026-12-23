@@ -20,8 +20,10 @@ createRoot(document.getElementById("root")!).render(
           <Route index element={<HomePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/workspaces/:workspaceId" element={<WorkspacePage />} />
-          <Route path="/boards/:boardId" element={<BoardPage />} />
           <Route path="/share/:token" element={<JoinPage />} />
+        </Route>
+        <Route element={<AppLayout full />}>
+          <Route path="/boards/:boardId" element={<BoardPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

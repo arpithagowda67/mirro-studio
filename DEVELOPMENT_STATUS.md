@@ -18,7 +18,7 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 
 - [x] 1. Foundation: monorepo, database schema and first migration, API/worker/web shells, health checks
 - [x] 2. Auth, workspaces, boards, roles, share links
-- [ ] 3. Canvas
+- [x] 3. Canvas (saved in each browser only until phases 4 and 5)
 - [ ] 4. Realtime collaboration
 - [ ] 5. Persistence, offline, version history
 - [ ] 6. Comments, mentions, notifications
@@ -39,6 +39,34 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 - 45 server tests pass (auth, tokens, profile, workspaces, boards, board roles, share links)
 - Browser checks in Edge pass with two users: 24 steps across auth, workspaces and boards.
   These scripts were run from a temporary folder and are not part of the project yet.
+
+## Verified on 23 Dec, phase 3 (after the review fixes)
+
+- 45 server tests and 48 web tests pass. The web tests cover changes and undo, gestures, geometry,
+  read-only use, saving, two tabs and damaged data.
+- Type checks pass in all four packages; web production build succeeds
+- 36 browser checks in Edge pass: 20 for the canvas (desktop, phone size, viewer) and 16 for the review fixes,
+  roles, sign-in and board navigation. They were run from a temporary folder and are not part of the project yet.
+- 2,000 objects, development build, headless Edge: on screen in about 2.5 s; panning runs at about 59 fps
+  at 100% zoom, but only about 11 fps when zoomed out so that all of them show. Phase 8 must improve both.
+- 200 undo steps on a 2,000-object board use about 0.1 MB (20 MB before the fixes).
+- Not tested: real phones (including the on-screen keyboard), Firefox and Safari.
+
+## Canvas (`apps/web/src/canvas`)
+
+| File | Job |
+|---|---|
+| `types.ts`, `palette.ts` | What a canvas object and a change are; the seven colours |
+| `changes.ts` | Applies, merges and reverses changes to single fields; stacking order |
+| `geometry.ts`, `measure.ts` | Zoom, resize and overlap maths; the height that text needs |
+| `store.ts` | Objects, selection, tool, view and undo/redo; the only place objects change |
+| `storage.ts` | Reads, checks, saves and repairs the browser's copy of a board |
+| `sync.ts` | Connects the store to storage and to other tabs; a Yjs provider can take its place |
+| `gestures.ts`, `useGestures.ts` | What pointer input does; the DOM events that feed it |
+| `useShortcuts.ts` | Keyboard |
+| `ObjectView.tsx`, `SelectionLayer.tsx` | Draws objects; outlines and handles |
+| `Toolbar.tsx`, `SelectionBar.tsx`, `ZoomControls.tsx` | Controls |
+| `BoardCanvas.tsx`, `RecoveryScreen.tsx` | Puts it together; what to do when the saved copy is damaged |
 
 ## API (all under `/api`; all but register, login and health need `Authorization: Bearer <token>`)
 
@@ -62,7 +90,11 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 ## Not built yet
 
 - The worker only has a health check; it does not process jobs until phase 7.
-- No canvas or collaboration yet; the board page shows a placeholder.
+- Canvas objects are not sent to the server, so other people and other browsers don't see them.
+  The server must check the editor role on every canvas write when phase 4 adds them.
+- Arrows don't stay attached to shapes.
+- Frames, which the contest API also lists, can't be created or drawn. No phase covers them yet.
+  Saved objects of an unknown type are kept but not shown.
 - Dashboard templates and recent activity.
 
 ## Decisions
@@ -75,6 +107,16 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 - Outsiders get 404, members without enough rights get 403.
 - The token is kept in `localStorage` and sent as a Bearer header, because the contest API needs Bearer tokens.
   The trade-off is that a script injected into the page could read it.
+
+- Canvas objects are plain data with the contest API's type names (`sticky`, `rect`, `ellipse`, `text`, `connector`).
+- A change names only the fields it sets, so edits to different fields of one object combine.
+  If two tabs change the same field, the later save wins. Undo reverses only this tab's own fields.
+  Phase 4 replaces undo and cancel with `Y.UndoManager`.
+- Each save records the revision it was built on. If two tabs save at the same moment, the one whose work
+  was replaced notices and saves it again.
+- Local boards are stored per user and board. Signing out keeps them, because they are the only copy.
+  The app never shows them to another user, but someone with access to the same browser profile could read them.
+- Damaged data is never overwritten without a choice by the user, and the original is kept beside the new copy.
 
 ## Before deployment
 

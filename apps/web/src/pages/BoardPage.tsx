@@ -1,26 +1,33 @@
 import { Pencil, Share2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { BoardCanvas } from "../canvas/BoardCanvas.tsx";
+import { forgetBoard } from "../canvas/storage.ts";
 import type { Board } from "../components/BoardList.tsx";
 import { NameDialog } from "../components/NameDialog.tsx";
 import { ShareDialog } from "../components/ShareDialog.tsx";
 import { Button, ConfirmDialog, ErrorNote, Loading } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { canEdit, roleLabel } from "../lib/roles.ts";
+import { useSession } from "../lib/session.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
+
+/** Icon-only buttons on phones. */
+const compact = "max-sm:px-2.5";
 
 export function BoardPage() {
   const { boardId } = useParams();
   const path = `/boards/${boardId}`;
   const navigate = useNavigate();
-  const { data, error, reload } = useLoad<{ board: Board }>(path);
+  const userId = useSession((s) => s.user?.id);
+  const { lastData: loaded, error, reload } = useLoad<{ board: Board }>(path);
   const [dialog, setDialog] = useState<"rename" | "delete" | "share" | null>(null);
   const deletion = useSubmit();
 
-  if (error) {
+  if (error && !loaded) {
     return (
-      <div className="max-w-md space-y-4">
+      <div className="mx-auto max-w-md space-y-4 px-6 py-10">
         <ErrorNote>{error}</ErrorNote>
         <Link to="/" className="text-sm underline underline-offset-4">
           Back to dashboard
@@ -28,41 +35,52 @@ export function BoardPage() {
       </div>
     );
   }
-  if (!data) return <Loading />;
-  const { board } = data;
+  if (!loaded || !userId) return <Loading />;
+  const { board } = loaded;
+  const editable = canEdit(board.role);
   const isOwner = board.role === "OWNER";
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between gap-4 border-b border-line bg-white px-4 py-2 sm:px-6">
         <div className="min-w-0">
-          <h1 className="truncate text-3xl font-semibold tracking-tight">{board.title}</h1>
-          <p className="mt-1 text-sm text-muted">
+          <h1 className="truncate text-lg font-semibold tracking-tight">{board.title}</h1>
+          <p className="truncate text-xs text-muted">
             {board.workspace.name} · Your role: {roleLabel[board.role]}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {canEdit(board.role) && (
-            <Button variant="secondary" onClick={() => setDialog("rename")}>
-              <Pencil size={16} aria-hidden /> Rename
+        <div className="flex shrink-0 gap-2">
+          {editable && (
+            <Button variant="secondary" className={compact} aria-label="Rename" onClick={() => setDialog("rename")}>
+              <Pencil size={16} aria-hidden /> <span className="hidden sm:inline">Rename</span>
             </Button>
           )}
           {isOwner && (
-            <Button variant="danger" onClick={() => setDialog("delete")}>
-              <Trash2 size={16} aria-hidden /> Delete
+            <Button variant="danger" className={compact} aria-label="Delete" onClick={() => setDialog("delete")}>
+              <Trash2 size={16} aria-hidden /> <span className="hidden sm:inline">Delete</span>
             </Button>
           )}
           {isOwner && (
-            <Button onClick={() => setDialog("share")}>
-              <Share2 size={16} aria-hidden /> Share
+            <Button className={compact} aria-label="Share" onClick={() => setDialog("share")}>
+              <Share2 size={16} aria-hidden /> <span className="hidden sm:inline">Share</span>
             </Button>
           )}
         </div>
       </div>
 
-      <p className="rounded-2xl border border-dashed border-line px-6 py-24 text-center text-sm text-muted">
-        The canvas is built in Phase 3.
-      </p>
+      {/* The canvas doesn't depend on this request, so it stays usable. */}
+      {error && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-line bg-white px-4 py-2 sm:px-6">
+          <ErrorNote>These board details may be out of date. {error}</ErrorNote>
+          <Button variant="secondary" onClick={reload}>
+            Try again
+          </Button>
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1">
+        <BoardCanvas key={`${userId}:${board.id}:${editable}`} boardId={board.id} userId={userId} readOnly={!editable} />
+      </div>
 
       {dialog === "share" && isOwner && (
         <ShareDialog boardId={board.id} onClose={() => setDialog(null)} onChanged={reload} />
@@ -93,6 +111,7 @@ export function BoardPage() {
           onConfirm={() =>
             void deletion.submit(async () => {
               await api(path, "DELETE");
+              forgetBoard(userId, board.id);
               void navigate("/");
             })
           }

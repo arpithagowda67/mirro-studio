@@ -4,8 +4,8 @@ import { Link, Navigate, Outlet, useLocation } from "react-router";
 import { useSession } from "../lib/session.ts";
 import { Avatar, Button, ErrorNote, Loading } from "./ui.tsx";
 
-/** Wraps every signed-in page. The server still checks each request; this only decides what to show. */
-export function AppLayout() {
+/** Wraps every signed-in page; `full` gives the page the whole window below the header. The server still checks each request; this only decides what to show. */
+export function AppLayout({ full = false }: { full?: boolean }) {
   const { token, user, loadError, loadUser, signOut } = useSession();
   const location = useLocation();
 
@@ -25,7 +25,7 @@ export function AppLayout() {
   if (!user) return <Loading />;
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className={`flex flex-col ${full ? "h-dvh" : "min-h-screen"}`}>
       <header className="flex items-center justify-between gap-4 border-b border-line bg-white px-6 py-3">
         <Link to="/" className="flex items-center gap-2 font-semibold">
           <PenTool size={20} aria-hidden /> Mirro Studio
@@ -46,7 +46,7 @@ export function AppLayout() {
           </button>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10">
+      <main className={full ? "min-h-0 flex-1" : "mx-auto w-full max-w-6xl flex-1 px-6 py-10"}>
         <Outlet />
       </main>
     </div>
