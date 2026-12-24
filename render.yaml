@@ -23,5 +23,7 @@ services:
         generateValue: true
       - key: WEB_DIR
         value: ../web/dist
+      - key: TRUST_PROXY # Measured on the live app, see DEVELOPMENT_STATUS.md
+        value: "3"
       - key: ENABLE_EVAL_API
         value: "true"

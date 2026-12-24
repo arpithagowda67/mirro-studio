@@ -46,7 +46,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `VITE_API_URL` | web build | The API's address. Empty in development, where Vite passes requests on |
 | `PG_BIN` | `db:start`, `db:stop` | PostgreSQL's program folder, if it isn't `C:/Program Files/PostgreSQL/18/bin` |
 
-### Hosting (prepared, not deployed yet)
+### Hosting (live since 25 Dec at https://mirro-studio.onrender.com)
 
 - **Render** (`render.yaml`): one free app in Singapore serves the website, the API and the live connection from one address.
   Each deployment also runs new migrations, while the old version still runs, so they must suit both. A push doesn't
@@ -58,8 +58,10 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
   then `dev`, `db:migrate`, the server tests and `bench` refuse to start (`scripts/local-db.mjs`). `db:deploy` and
   `npm start` don't check, because they are also meant for the live database. They use whatever `DATABASE_URL` says.
 - Render's health check asks for a file, not `/api/health`, so that Neon can sleep.
-- To do after the first deployment: measure the right `TRUST_PROXY`. Until then all visitors share one limit of 30 sign-ins
-  in 15 minutes, so don't share the link before.
+- **`TRUST_PROXY` is 3**, measured on the live app. With 1 and 2, one visitor was counted under changing addresses. With 4, an
+  invented `X-Forwarded-For` got around the limit. With 3 the count was steady and couldn't be fooled. Measure again if
+  Render or a domain of our own changes the way to the app.
+- **The free app sleeps** after 15 minutes without a visitor or live connection. The next visitor may wait up to a minute.
 
 ### Database migrations
 
@@ -98,7 +100,7 @@ notifications and AI exist but are still unused.
 - [ ] 7. AI facilitator
 - [ ] 8. Wider tests, 2,000-object performance (the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
-- [ ] 10. Deployment
+- [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
 
 ### Phase 4 and phase 5: what works and what doesn't yet
 
@@ -184,7 +186,26 @@ Found and fixed by this final round:
   under constant requests took about 0.2 seconds, three times, and lost nothing it had confirmed.
 - One creation takes about 5 ms longer than before, because each save first looks for edits of another server. Many at once
   take as long as before.
-- None of this says how fast Render's free server is.
+
+## Verified on 25 Dec, live on Render and Neon
+
+Commit `c10c3d0` on Render Free (0.1 CPU, 512 MB) with Neon Free, both in Singapore, tested over the internet from one
+computer in India.
+
+- The first deployment failed because `DATABASE_URL` wasn't set. After that, all six succeeded, each in about a minute.
+  The migrations were already applied.
+- Website, health check with database, sign-up, signing in again, creating a board, drawing a frame and reloading work in Edge
+  without errors. The board was still there after five redeployments.
+- Six connections editing one board (360 edits, twice): nothing refused, and all six and the server had the same objects.
+  An edit reached someone else in about 0.2 seconds, at worst 0.4.
+- Three connections edited during a redeployment, with the old and new server overlapping: none of 441 edits was lost or
+  refused, and everyone was connected again within 5.2 seconds.
+- Evaluation API: a session gives all five values; viewers and commenters can only read (`403`), another board answers `404`,
+  a missing or wrong token `401`. 100 creations at once all succeeded, in 4.8 and 5.0 seconds.
+- Memory: at most 234 MB of 512 MB during these tests. The CPU came to 0.083 of 0.1, so that is the tighter limit.
+- **Not tested live:** visitors from different networks being counted separately, more than six people, boards with thousands
+  of objects, and what happens after the app has slept. That a stopping server finishes its work follows only from no
+  edits being lost; the logs don't show it.
 
 ## Snapshots (`apps/server/src/live/storage.ts`)
 
@@ -453,6 +474,10 @@ is one Yjs update.
 
 ## Not built yet
 
+- AI facilitator: grouping notes, diagrams from text, board summary and action items.
+- Comments, mentions and notifications.
+- Version history and restoring earlier states.
+- Offline editing that survives closing the tab. Editing during a lost connection works only while the tab stays open.
 - The worker only has a health check; it does not process jobs until phase 7.
 - Arrows don't stay attached to shapes.
 - Saved objects of a type this version doesn't know are kept but not shown.
@@ -479,11 +504,9 @@ is one Yjs update.
   The app never shows them to another user, but someone with access to the same browser profile could read them.
 - A damaged old copy is never changed; the user can download it.
 
-## Before deployment
+## Before sharing the link
 
-- The host is Render, set up in `render.yaml`. It may run the old and new version side by side for a while (see "Live connection").
-- Set `TRUST_PROXY` to the number of proxies the chosen host has. Too low, and the rate limits for signing in and test
-  boards treat all visitors as one. Too high, or if the API can also be reached around the proxies, and visitors can
-  invent addresses to get past the limits.
-- Turn on `ENABLE_EVAL_API` for the contest, and ask the organisers how their browsers will sign in with the tokens.
-- On Render, type in `DATABASE_URL`. It makes a `JWT_SECRET` by itself, and `WEB_ORIGIN` and `VITE_API_URL` aren't needed.
+- Check with a second network, such as a phone on mobile data, that visitors are counted separately for the rate limits.
+- Keep the free app awake during the judging, or its first visitor waits up to a minute.
+- `ENABLE_EVAL_API` is on for the contest, so anyone can create test boards, up to the rate limit. Turn it off after the judging.
+- Ask the organisers how their browsers will sign in with the tokens.
