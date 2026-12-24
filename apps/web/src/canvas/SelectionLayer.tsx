@@ -1,4 +1,5 @@
 import { boundsOf, overlaps, toScreen } from "./geometry.ts";
+import { withPreview } from "./presence.ts";
 import { useCanvas } from "./store.ts";
 import type { CanvasObject, Handle, Point } from "./types.ts";
 
@@ -33,8 +34,10 @@ export function SelectionLayer() {
   const screen = useCanvas((s) => s.screen);
   const marquee = useCanvas((s) => s.marquee);
   const editingId = useCanvas((s) => s.editingId);
+  const unsaved = useCanvas((s) => s.unsaved);
+  const previews = useCanvas((s) => s.previews);
 
-  const items = selected.flatMap((id) => objects[id] ?? []);
+  const items = selected.flatMap((id) => objects[id] ?? []).map((o) => (o.id in unsaved || o.id === editingId ? o : withPreview(o, previews.get(o.id))));
   const single = items.length === 1 && !marquee && !editingId ? items[0] : undefined;
   const place = (box: { x: number; y: number; w: number; h: number }) => ({
     left: box.x,

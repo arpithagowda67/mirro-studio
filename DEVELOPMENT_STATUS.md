@@ -18,9 +18,9 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 
 - [x] 1. Foundation: monorepo, database schema and first migration, API/worker/web shells, health checks
 - [x] 2. Auth, workspaces, boards, roles, share links
-- [x] 3. Canvas (saved in each browser only until phases 4 and 5)
-- [ ] 4. Realtime collaboration
-- [ ] 5. Persistence, offline, version history
+- [x] 3. Canvas
+- [ ] 4. Realtime collaboration (in progress: people edit boards together live and see each other's cursors, selections and drags, and can import old browser copies)
+- [ ] 5. Persistence, offline, version history, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
 - [ ] 7. AI facilitator
 - [ ] 8. Evaluation API, wider tests, 2,000-object performance
@@ -50,6 +50,19 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 - 2,000 objects, development build, headless Edge: on screen in about 2.5 s; panning runs at about 59 fps
   at 100% zoom, but only about 11 fps when zoomed out so that all of them show. Phase 8 must improve both.
 - 200 undo steps on a 2,000-object board use about 0.1 MB (20 MB before the fixes).
+
+## Verified on 24 Dec, phase 4 so far (server, shared document, web canvas, presence and import)
+
+- 185 server tests, 114 web tests and 71 board tests pass. The live tests use the real server and database, with
+  two and six simulated people, dropped connections, role changes, refused edits, and undo and delete at the same time,
+  cursors, selections and drags, and imports that fail, repeat or run at the same time.
+- Type checks pass in all five packages; web production build succeeds.
+- Browser checks in headless Edge pass for the canvas, live editing, presence and imports, including six windows on one board.
+  The scripts are not in the repo.
+- 2,000 objects appear in 1.1 to 2.1 s in the production build (2.7 to 4.6 s in development). Panning runs at about
+  61 fps at 100% zoom, but only about 7 fps with all of them on screen. Phase 8 must improve this.
+- Another person's drag on a 2,000-object board leaves the speed at 100% zoom unchanged (57 to 58 fps). A drag message
+  took about 30 ms from browser to browser on one computer, and at most 0.2 s.
 - Not tested: real phones (including the on-screen keyboard), Firefox and Safari.
 
 ## Canvas (`apps/web/src/canvas`)
@@ -61,12 +74,116 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 | `geometry.ts`, `measure.ts` | Zoom, resize and overlap maths; the height that text needs |
 | `store.ts` | Objects, selection, tool, view and undo/redo; the only place objects change |
 | `storage.ts` | Reads, checks, saves and repairs the browser's copy of a board |
-| `sync.ts` | Connects the store to storage and to other tabs; a Yjs provider can take its place |
+| `live.ts` | The live connection to one board: joining, reconnecting, what is unsaved, refused edits |
+| `openBoards.ts` | Keeps a board connected after leaving its page until everything is saved |
+| `connectCanvas.ts` | Connects the store to a live board |
+| `oldCopy.ts`, `OldCopyNotice.tsx` | Old browser copies: reading, importing, deleting; the notice and confirmation |
+| `presence.ts`, `OthersLayer.tsx` | Cursors, selections and drags of others: sending, receiving; drawing them |
+| `sync.ts` | The browser-only saving of phase 3. The app no longer uses it; only its tests do |
 | `gestures.ts`, `useGestures.ts` | What pointer input does; the DOM events that feed it |
 | `useShortcuts.ts` | Keyboard |
 | `ObjectView.tsx`, `SelectionLayer.tsx` | Draws objects; outlines and handles |
 | `Toolbar.tsx`, `SelectionBar.tsx`, `ZoomControls.tsx` | Controls |
-| `BoardCanvas.tsx`, `RecoveryScreen.tsx` | Puts it together; what to do when the saved copy is damaged |
+| `caret.ts` | Keeps the text cursor in place while others type |
+| `BoardCanvas.tsx`, `BoardNotices.tsx` | Puts it together; connection status, refused edits, old copies |
+
+## Live boards in the browser
+
+- A drag is written to the shared document when it ends. Typing is written as it happens and sent every 40 ms.
+- **Losing the connection** doesn't stop editing. Unconfirmed edits stay in this tab's memory and are sent after
+  reconnecting. This is not offline support: closing or reloading the tab before that loses them, and the browser
+  warns first. Phase 5 adds storage that survives.
+- **Refused edits** can't be taken out of a Yjs document. The browser drops its whole document and loads the server's,
+  so nothing is left to send again. It tells the user, offers the lost text to copy, and undo starts afresh.
+  Other unconfirmed edits by the same tab are dropped too (see "Known issues to fix").
+- **Old copies** from phase 3 stay in the browser until the user deletes them. The board page offers to import or
+  download them (see "Importing old browser copies").
+
+## Cursors, selections and drags of others ("presence")
+
+- **Never saved and never part of the Yjs document.** Presence travels as JSON text messages, edits as binary ones.
+  It lives in the server's memory (`apps/server/src/live/presence.ts`) while a connection lasts. Undo knows nothing of it.
+- **Drag previews:** while someone drags, resizes or draws, others see it move, but the object itself changes once,
+  when the drag ends. The preview stays until the server has confirmed the result, so the object doesn't jump back.
+- **Limits on traffic:** a browser sends at most one message every 50 ms, with only what changed, and nothing while
+  nothing changes. The server combines everyone's news into at most one message per person every 50 ms. A browser that
+  can't keep up gets no presence until it has caught up, and then the current state.
+- **Permissions:** only people let into the board send or receive presence. Viewers and commenters show a cursor and
+  selection, but the server ignores drags from them. Someone who loses access disappears at once.
+  Others get a name, a colour and a random ID per connection, not an email address or user ID.
+- Presence that makes no sense is ignored without disconnecting, because that could cost the user unsaved edits.
+- A drag of more than 100 objects is shown when it ends. At most 200 selected objects are shown.
+- Someone with two tabs open appears twice, also to themselves. A new name or colour shows after reconnecting.
+
+## Importing old browser copies
+
+- **Never automatic.** The board page says that this browser has an older copy. Importing takes a click and a
+  confirmation that lists what will be added and who will see it.
+- The browser sends the whole copy to `POST /api/boards/:id/import`. It needs the editor or owner role on that board,
+  which is checked before the copy is read and again, with locks, in the transaction that saves it.
+- **All or nothing.** One transaction stores the whole copy as a single update. If one object isn't valid, nothing is
+  imported. Only the five types and nine fields of phase 3 are accepted, so a copy can't carry forged deletion marks.
+  Limits: 6 MB, 10,000 objects, 50,000 characters of text per object.
+- **Repeating is harmless.** Objects are recognised by ID. Those the board already knows are skipped, even if they were
+  changed or deleted since, so nothing is doubled, overwritten or brought back. A failed or unanswered import can
+  therefore always be tried again.
+- **Two imports at once** take turns: the board's room does one thing at a time, and a database lock covers two servers
+  running side by side during a restart.
+- Imported objects belong to the importer's user in `BoardSession`. An import isn't an undo step.
+- The copy in the browser is not touched by an import. The user can delete it afterwards with a button. Deleting the
+  board deletes it too, and the confirmation says so.
+- A damaged copy can only be downloaded, because part of it would be lost.
+
+## Shared board document (`packages/board`, phase 4)
+
+- **Delete always wins.** Edits that arrive after a deletion never bring the object back. Only an undo by the
+  person who deleted it does. If two people delete it, both have to undo.
+- **Undoing a creation gives way.** If anyone else has edited the object, it stays, or comes back when their
+  edit arrives. So undo never destroys work that its author hadn't received.
+- **Deletion is logical, not permanent.** A deleted object is only marked. Its content, including text, stays in
+  the shared document and is sent to everyone who can open the board, though the app won't show it.
+  The document therefore never shrinks. Phase 5 must fix this (see below).
+- **Undo history is lost on refresh.** It is kept in memory, per tab. After a refresh, a deletion can no longer
+  be undone. Saving the history is not planned.
+
+### Phase 5: remove deleted objects for good
+
+- The server does the cleanup, never a browser, and only for objects deleted longer ago than a set period.
+- Objects hidden by undoing their creation need the same waiting period, because someone who is offline may
+  still hold an edit that should bring them back.
+- Save a snapshot first, so that a mistake can be reversed.
+- Keep the owners of sessions (`BoardSession`), or people could no longer undo or reconnect safely.
+- Keep the IDs of removed objects, so that a late edit or a repeated import can't create them again.
+- Give the document a new generation number after each cleanup. A browser that was offline since before it must
+  not merge its old copy: it loads the new document and re-applies its unsent edits to objects that still exist.
+  Edits that no longer fit are shown to the user, not dropped silently.
+- Test with a collaborator who was offline before, during and after a cleanup.
+
+## Live connection (`/api/live`, `apps/server/src/live`)
+
+The messages and close codes are defined in `packages/board/src/protocol.ts`.
+
+- `gateway.ts` accepts WebSockets, checks the token and finds the board's room. `room.ts` holds one open board.
+- **Save first, then share.** Each batch of edits is checked and committed in one transaction. Only then is it sent
+  to others and confirmed as `saved`. If the database fails, everyone reconnects and sends unconfirmed edits again.
+- **Roles come from the database for every batch**, inside that transaction and with locks, so an edit can't land
+  after its author lost the right. Routes that change access call `accessChanged`, which updates or closes live
+  connections before the request is answered. A check every 30 seconds covers changes made elsewhere.
+- An update that was sent before is confirmed but not stored again.
+- An update that would erase or replace an object, its text or its edit counts is refused. So an import can never
+  overwrite a shared object.
+- **Nobody can act in another person's name.** Deletion marks, edit counts and the "creation undone" mark each name
+  a session (a Yjs client ID). The server records which user each session belongs to in `BoardSession`: the first
+  one to write with it. After applying an update, and before saving it, the server lists every session in whose name
+  it did something. If one isn't the sender's, nothing is saved or shared and the sender is disconnected (`4410`).
+  So only the person who deleted an object can take that back, from any of their own tabs.
+- Never remove a `BoardSession` row while the board holds anything by that session. Phase 5 must keep them too.
+- **Objects are checked before saving** (`4422`): known types need sensible numbers, a known colour and text of at most
+  50,000 characters. Types this version doesn't know are accepted up to 200,000 characters.
+- Editors can still change or delete any object, or copy its text into a new one. That is what the role allows.
+- **Run one API server only.** Rooms are in memory, so people on different servers wouldn't see each other's edits
+  until they reconnect. Nothing would be lost. More servers need a message channel between them.
+- The log in `BoardUpdate` grows with every edit until phase 5 adds snapshots.
 
 ## API (all under `/api`; all but register, login and health need `Authorization: Bearer <token>`)
 
@@ -81,17 +198,26 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 | POST `/workspaces/:id/boards` | editor |
 | GET `/boards?q=&workspaceId=` | lists only boards you can open |
 | GET `/boards/:id`, `/boards/:id/members` | viewer |
+| POST `/boards/:id/import` | editor |
 | PATCH `/boards/:id` | editor |
 | DELETE `/boards/:id` | owner |
 | POST `/boards/:id/members`; PATCH, DELETE `.../members/:userId` | owner |
 | GET, POST `/boards/:id/share-links`; DELETE `.../share-links/:linkId` | owner |
 | GET `/share/:token`; POST `/share/:token/join` | any user with the link |
 
+## Known issues to fix
+
+- **A refused edit drops every unsaved edit of that tab**, not only the bad one, and clears its undo history. An edit
+  can't be taken out of a Yjs document, so `discard` in `live.ts` replaces the whole document. The user is told and can
+  copy the lost text, but moves, colours and new shapes are gone. In normal use this happens when someone loses the
+  right to edit while edits are unsaved, where nothing could be saved anyway. It costs acceptable work only if the
+  app itself produces an edit the server refuses.
+  Possible fix: keep unsaved edits as separate steps, re-apply them one by one to the fresh document, and leave out
+  only the refused one. Best done together with phase 5's offline storage, which needs the same re-applying.
+
 ## Not built yet
 
 - The worker only has a health check; it does not process jobs until phase 7.
-- Canvas objects are not sent to the server, so other people and other browsers don't see them.
-  The server must check the editor role on every canvas write when phase 4 adds them.
 - Arrows don't stay attached to shapes.
 - Frames, which the contest API also lists, can't be created or drawn. No phase covers them yet.
   Saved objects of an unknown type are kept but not shown.
@@ -114,7 +240,7 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
   Phase 4 replaces undo and cancel with `Y.UndoManager`.
 - Each save records the revision it was built on. If two tabs save at the same moment, the one whose work
   was replaced notices and saves it again.
-- Local boards are stored per user and board. Signing out keeps them, because they are the only copy.
+- Old local boards (phase 3) are stored per user and board. Signing out keeps them, because they are the only copy.
   The app never shows them to another user, but someone with access to the same browser profile could read them.
 - Damaged data is never overwritten without a choice by the user, and the original is kept beside the new copy.
 

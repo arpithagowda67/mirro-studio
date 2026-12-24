@@ -1,3 +1,4 @@
+export { byStackingOrder } from "@mirro/board";
 import type { CanvasObject, Change, Changes, Objects, ObjectFields } from "./types.ts";
 
 // Pure functions for describing edits. An edit names only the fields it changes, so two people
@@ -99,12 +100,9 @@ export function reuseObjects(previous: Objects, next: Objects): Objects {
   const result: Record<string, CanvasObject> = {};
   for (const [id, object] of Object.entries(next)) {
     const old = previous[id];
-    const reuse = old !== undefined && sameObject(old, object);
+    const reuse = old !== undefined && (old === object || sameObject(old, object));
     result[id] = reuse ? old : object;
     same &&= reuse;
   }
   return same ? previous : result;
 }
-
-/** Back to front. Equal z values are ordered by ID, so every browser draws the same order. */
-export const byStackingOrder = (a: CanvasObject, b: CanvasObject) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

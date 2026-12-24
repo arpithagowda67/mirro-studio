@@ -1,6 +1,7 @@
 import { LogOut, PenTool } from "lucide-react";
 import { useEffect } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router";
+import { hasUnsavedEdits } from "../canvas/openBoards.ts";
 import { useSession } from "../lib/session.ts";
 import { Avatar, Button, ErrorNote, Loading } from "./ui.tsx";
 
@@ -37,7 +38,9 @@ export function AppLayout({ full = false }: { full?: boolean }) {
           </Link>
           <button
             type="button"
-            onClick={signOut}
+            onClick={() => {
+              if (!hasUnsavedEdits() || confirm("Some of your latest changes aren't saved yet and may be lost. Sign out anyway?")) signOut();
+            }}
             aria-label="Sign out"
             title="Sign out"
             className="rounded-lg p-2 text-muted hover:bg-paper hover:text-navy"

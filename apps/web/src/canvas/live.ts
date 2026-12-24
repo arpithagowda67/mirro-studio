@@ -1,0 +1,338 @@
+import * as Y from "yjs";
+import { createStore } from "zustand/vanilla";
+import {
+  CLOSE, createHistory, fromBase64, onObjectsChanged, readObject, readObjects, toBase64,
+  type JoinMessage, type Person, type PresenceMessage, type Role, type ServerMessage,
+} from "@mirro/board";
+import { canEdit } from "../lib/roles.ts";
+import { updatePeople } from "./presence.ts";
+import type { SharedBoard } from "./store.ts";
+import type { CanvasObject, Objects } from "./types.ts";
+
+/** Close codes that mean the server won't take our edits. 1009 is the standard one for a message too big. */
+const REFUSED = new Set<number>([CLOSE.badMessage, CLOSE.conflict, CLOSE.forged, CLOSE.invalid, 1009]);
+/** Edits made within this time are sent together. */
+const BATCH_MS = 40;
+const RETRY_MS = { first: 500, longest: 10_000 };
+/** A connection that hasn't answered for this long is given up. */
+const SILENCE_MS = 15_000;
+
+/** Edits the server would not take, and that were dropped here. */
+export interface Refusal {
+  reason: "readOnly" | "invalid";
+  /** How many objects had changes that were not saved. */
+  count: number;
+  /** The text in those objects, so the user can keep it. */
+  text: string;
+}
+
+export interface LiveState {
+  /** The board has arrived. Until then nothing can be shown. */
+  loaded: boolean;
+  connected: boolean;
+  role: Role | null;
+  /** The user may edit now. False while a refused document is being replaced. */
+  editable: boolean;
+  /** Some edits are not confirmed by the server yet. */
+  unsaved: boolean;
+  refusal: Refusal | null;
+  /** Set when reconnecting makes no sense. */
+  ended: "signedOut" | "noAccess" | "broken" | null;
+}
+
+export interface LiveBoardOptions {
+  boardId: string;
+  url: string;
+  /** The token to join with, or null if this user is no longer signed in here. */
+  getToken(): string | null;
+  retryMs?: typeof RETRY_MS;
+  silenceMs?: number;
+}
+
+/**
+ * One board, shared live through the server. Edits go into a local Yjs document at once and are sent
+ * from there, so losing the connection only delays them. Whatever the server hasn't confirmed is
+ * sent again after reconnecting; sending something twice does no harm.
+ *
+ * The document is kept in memory only. Closing the tab while `unsaved` is true loses those edits.
+ */
+export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, silenceMs = SILENCE_MS }: LiveBoardOptions) {
+  const state = createStore<LiveState>(() => ({
+    loaded: false, connected: false, role: null, editable: false, unsaved: false, refusal: null, ended: null,
+  }));
+  /** The others on the board. Nobody while disconnected, because then nothing is known about them. */
+  const people = createStore<readonly Person[]>(() => []);
+  const listeners = new Set<(objects: Objects) => void>();
+  let objects: Objects = {};
+  let { doc, history } = openDocument();
+  /** Set while a refused document is being replaced: what the user had, and which objects had unsaved edits. */
+  let discarded: { reason: Refusal["reason"]; objects: Objects; ids: Set<string> } | null = null;
+  let unsavedIds = new Set<string>();
+
+  let socket: WebSocket | null = null;
+  /** The server has let this connection in, so edits can be sent. */
+  let joined = false;
+  /** Updates that wait for the next batch, and how many this connection has sent and had confirmed. */
+  let batch: Uint8Array[] = [];
+  let sent = 0;
+  let saved = 0;
+  let batchTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  /** Refusals and rejected sign-ins since the last time everything was in order. */
+  let rejections = 0;
+  let closed = false;
+
+  function openDocument() {
+    const doc = new Y.Doc();
+    const history = createHistory(doc);
+    onObjectsChanged(doc, (ids) => {
+      const next: Record<string, CanvasObject> = { ...objects };
+      for (const id of ids) {
+        const object = readObject(doc, id);
+        if (object) next[id] = object;
+        else delete next[id];
+      }
+      // A new copy is shown once it is complete.
+      if (!discarded && state.getState().loaded) show(next);
+    });
+    doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, change: Y.Transaction) => {
+      if (origin === "server") return;
+      batch.push(update);
+      for (const [type] of change.changedParentTypes) {
+        // The path of an object's fields and text starts with the object's ID.
+        const id = pathStart(type);
+        if (id) unsavedIds.add(id);
+      }
+      state.setState({ unsaved: true });
+      batchTimer ??= setTimeout(sendBatch, BATCH_MS);
+    });
+    return { doc, history };
+  }
+
+  /** The key under which a type sits in the root map that holds it. */
+  function pathStart(type: Y.AbstractType<any>): string | null {
+    let item = type._item;
+    while (item?.parent instanceof Y.AbstractType && item.parent._item) item = item.parent._item;
+    return item?.parentSub ?? null;
+  }
+
+  function show(next: Objects) {
+    objects = next;
+    for (const listener of [...listeners]) listener(objects);
+  }
+
+  function send(update: Uint8Array) {
+    sent++;
+    socket!.send(update as Uint8Array<ArrayBuffer>);
+    silenceTimer ??= setTimeout(lose, silenceMs);
+  }
+
+  function sendBatch() {
+    clearTimeout(batchTimer);
+    batchTimer = undefined;
+    // While disconnected they stay in the document, and are sent from there after reconnecting.
+    if (batch.length > 0 && joined) send(Y.mergeUpdates(batch));
+    batch = [];
+  }
+
+  function connect() {
+    clearTimeout(retryTimer);
+    if (closed || socket || state.getState().ended) return;
+    const token = getToken();
+    if (!token) return end("signedOut");
+    const current = new WebSocket(url);
+    current.binaryType = "arraybuffer";
+    socket = current;
+    silenceTimer = setTimeout(lose, silenceMs);
+    current.onopen = () => {
+      const join: JoinMessage = { type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)) };
+      current.send(JSON.stringify(join));
+    };
+    current.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof data === "string") return hear(JSON.parse(data) as ServerMessage);
+      Y.applyUpdate(doc, new Uint8Array(data), "server");
+      if (!state.getState().connected) arrive();
+    };
+    current.onclose = ({ code }) => {
+      if (socket === current) leave(code);
+    };
+  }
+
+  function hear(message: ServerMessage) {
+    if (message.type === "saved") {
+      saved = message.count;
+      clearTimeout(silenceTimer);
+      silenceTimer = saved < sent ? setTimeout(lose, silenceMs) : undefined;
+      if (saved === sent && batch.length === 0) allSaved();
+      return;
+    }
+    if (message.type === "people") {
+      return people.setState(updatePeople(people.getState(), message.all, message.here, message.left), true);
+    }
+    const { role } = message;
+    if (message.type === "role") return setRole(role);
+    // Joined. What we are missing comes next; send what the server is missing.
+    joined = true;
+    sent = saved = 0;
+    batch = [];
+    clearTimeout(silenceTimer);
+    silenceTimer = undefined;
+    if (state.getState().unsaved) {
+      // Lost the right to edit while away. The server would refuse, so don't even ask.
+      if (!canEdit(role)) return discard("readOnly");
+      send(Y.encodeStateAsUpdate(doc, fromBase64(message.vector)));
+    }
+    state.setState({ role });
+  }
+
+  /** The document now has everything the server had when we joined. */
+  function arrive() {
+    failures = 0;
+    const previous = discarded;
+    discarded = null;
+    const now = readObjects(doc);
+    const { role } = state.getState();
+    if (previous) state.setState({ refusal: describe(previous, now) });
+    state.setState({ loaded: true, connected: true, editable: canEdit(role!) });
+    if (!state.getState().unsaved) rejections = 0;
+    show(now);
+  }
+
+  function allSaved() {
+    rejections = 0;
+    unsavedIds = new Set();
+    state.setState({ unsaved: false });
+  }
+
+  const setRole = (role: Role) => state.setState({ role, editable: canEdit(role) && !discarded });
+
+  function leave(code: number) {
+    disconnect();
+    if (code === CLOSE.noAccess) return end("noAccess");
+    if (code === CLOSE.signedOut) {
+      // Joining too slowly gives the same code, so try once more before believing it.
+      if (++rejections > 1) return end("signedOut");
+    } else if (code === CLOSE.readOnly) return discard("readOnly");
+    else if (REFUSED.has(code)) return discard("invalid");
+    retry();
+  }
+
+  /** Treats the connection as gone without waiting for the browser to notice. */
+  function lose() {
+    if (!socket) return;
+    disconnect();
+    retry();
+  }
+
+  function disconnect() {
+    const old = socket;
+    socket = null;
+    joined = false;
+    clearTimeout(silenceTimer);
+    silenceTimer = undefined;
+    state.setState({ connected: false });
+    if (people.getState().length > 0) people.setState([], true);
+    old?.close();
+  }
+
+  function retry() {
+    clearTimeout(retryTimer);
+    const wait = Math.min(retryMs.longest, retryMs.first * 2 ** failures++);
+    // Not all at the same moment after a server restart.
+    retryTimer = setTimeout(connect, wait * (0.5 + Math.random() / 2));
+  }
+
+  /**
+   * The server refused our edits. They can't be taken out of a Yjs document, so drop the whole
+   * document and load the server's. Then nothing is left that could be sent, and refused, again.
+   */
+  function discard(reason: Refusal["reason"]) {
+    disconnect();
+    clearTimeout(batchTimer);
+    batchTimer = undefined;
+    batch = [];
+    discarded ??= { reason, objects, ids: unsavedIds };
+    unsavedIds = new Set();
+    history.destroy();
+    doc.destroy();
+    ({ doc, history } = openDocument());
+    state.setState({ unsaved: false, editable: false });
+    if (++rejections > 3) return end("broken");
+    retry();
+  }
+
+  function end(ended: NonNullable<LiveState["ended"]>) {
+    disconnect();
+    clearTimeout(retryTimer);
+    state.setState({ ended, editable: false });
+  }
+
+  function online() {
+    failures = 0;
+    connect();
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", online);
+    window.addEventListener("offline", lose);
+    window.addEventListener("pagehide", sendBatch);
+  }
+  connect();
+
+  const shared: SharedBoard = {
+    objects: () => objects,
+    edit: (changes, options) => history.edit(changes, options),
+    cancel: () => history.cancel(),
+    undo: () => history.undo(),
+    redo: () => history.redo(),
+    canUndo: () => history.canUndo(),
+    canRedo: () => history.canRedo(),
+    latestStep: () => history.latestStep(),
+  };
+
+  return {
+    state,
+    people,
+    shared,
+    /** Not part of the document and not confirmed. If it gets lost, the next one makes up for it. */
+    sendPresence(message: PresenceMessage) {
+      if (joined) socket!.send(JSON.stringify(message));
+    },
+    /** Calls `listener` whenever the board's objects change, until the returned function is called. */
+    onObjects(listener: (objects: Objects) => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    /** The document as it is now. It is replaced when the server refuses an edit. */
+    document: () => doc,
+    dismissRefusal: () => state.setState({ refusal: null }),
+    /** The text of everything that isn't saved, for when it can't be saved any more. */
+    unsavedText: () => textOf(objects, unsavedIds),
+    /** Sends what is waiting and disconnects for good. */
+    close() {
+      sendBatch();
+      closed = true;
+      disconnect();
+      clearTimeout(retryTimer);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", online);
+        window.removeEventListener("offline", lose);
+        window.removeEventListener("pagehide", sendBatch);
+      }
+    },
+  };
+}
+
+export type LiveBoard = ReturnType<typeof createLiveBoard>;
+
+const textOf = (objects: Objects, ids: Iterable<string>) =>
+  [...ids].flatMap((id) => objects[id]?.text.trim() || []).join("\n\n");
+
+function describe({ reason, objects, ids }: { reason: Refusal["reason"]; objects: Objects; ids: Set<string> }, now: Objects): Refusal {
+  // Leave out objects that look the same on the server, whose edits did get through.
+  const lost = [...ids].filter((id) => JSON.stringify(sorted(objects[id])) !== JSON.stringify(sorted(now[id])));
+  return { reason, count: lost.length, text: textOf(objects, lost) };
+}
+const sorted = (object?: CanvasObject) => object && Object.entries(object).sort(([a], [b]) => (a < b ? -1 : 1));

@@ -1,4 +1,5 @@
-import type { Prisma, PrismaClient, Role } from "@mirro/db";
+import { CLOSE, type CloseCode } from "@mirro/board";
+import { Prisma, type PrismaClient, type Role } from "@mirro/db";
 import { HttpError } from "./errors.ts";
 
 // Every permission decision in the API is made in this file.
@@ -49,4 +50,67 @@ export async function requireBoardRole(db: PrismaClient, userId: string, boardId
   if (!role) throw new HttpError(404, "Board not found");
   assertRole(role, needed);
   return { board, role };
+}
+
+/** A person on a live connection, as they were when they signed in. */
+export interface LiveUser {
+  userId: string;
+  tokenVersion: number;
+  /** When their token stops working, in milliseconds since 1970. */
+  expiresAt: number;
+}
+
+export interface LiveAccess {
+  role: Role;
+  tokenVersion: number;
+}
+
+/**
+ * Loads the current access of several people to one board in a single query. People without access
+ * are left out, and so is everyone if the board no longer exists.
+ */
+export async function loadBoardAccess(
+  db: Pick<PrismaClient, "$queryRaw">,
+  boardId: string,
+  userIds: string[],
+): Promise<Map<string, LiveAccess>> {
+  const rows = await db.$queryRaw<
+    { id: string; tokenVersion: number; workspaceRole: Role | null; boardRole: Role | null }[]
+  >`
+    SELECT u.id, u."tokenVersion", wm.role::text AS "workspaceRole", bm.role::text AS "boardRole"
+    FROM "Board" b
+    JOIN "User" u ON u.id IN (${Prisma.join(userIds)})
+    LEFT JOIN "WorkspaceMember" wm ON wm."workspaceId" = b."workspaceId" AND wm."userId" = u.id
+    LEFT JOIN "BoardMember" bm ON bm."boardId" = b.id AND bm."userId" = u.id
+    WHERE b.id = ${boardId}`;
+  const access = new Map<string, LiveAccess>();
+  for (const row of rows) {
+    const role = effectiveBoardRole(row.workspaceRole ?? undefined, row.boardRole ?? undefined);
+    if (role) access.set(row.id, { role, tokenVersion: row.tokenVersion });
+  }
+  return access;
+}
+
+/**
+ * Like loadBoardAccess, but makes role changes, removals and deletion of the board wait until this
+ * transaction ends. An edit saved in it can therefore never land after its author lost the right.
+ * The workspace is locked before the board, as when a workspace is deleted, to avoid deadlocks.
+ */
+export async function lockBoardAccess(tx: Prisma.TransactionClient, boardId: string, userIds: string[]) {
+  await tx.$queryRaw`
+    SELECT w.id FROM "Workspace" w JOIN "Board" b ON b."workspaceId" = w.id
+    WHERE b.id = ${boardId} FOR KEY SHARE OF w`;
+  await tx.$queryRaw`SELECT id FROM "Board" WHERE id = ${boardId} FOR KEY SHARE`;
+  await tx.$queryRaw`
+    SELECT "userId" FROM "BoardMember"
+    WHERE "boardId" = ${boardId} AND "userId" IN (${Prisma.join(userIds)}) ORDER BY "userId" FOR SHARE`;
+  return loadBoardAccess(tx, boardId, userIds);
+}
+
+/** Why a live connection may not do this, or null if it may. */
+export function liveDenial(user: LiveUser, access: LiveAccess | undefined, needed: Role): CloseCode | null {
+  if (user.expiresAt <= Date.now()) return CLOSE.signedOut;
+  if (!access) return CLOSE.noAccess;
+  if (access.tokenVersion !== user.tokenVersion) return CLOSE.signedOut;
+  return hasRole(access.role, needed) ? null : CLOSE.readOnly;
 }

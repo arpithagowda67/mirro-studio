@@ -52,8 +52,8 @@ function ToolButton({ label, shortcut, icon: Icon, active, disabled, onClick }: 
 export function Toolbar() {
   const actions = useCanvasStore().getState();
   const tool = useCanvas((s) => s.tool);
-  const canUndo = useCanvas((s) => s.past.length > 0);
-  const canRedo = useCanvas((s) => s.future.length > 0);
+  const canUndo = useCanvas((s) => s.canUndo);
+  const canRedo = useCanvas((s) => s.canRedo);
   return (
     <div
       role="toolbar"

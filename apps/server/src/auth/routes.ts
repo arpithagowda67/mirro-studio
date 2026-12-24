@@ -3,6 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { Prisma, type PrismaClient } from "@mirro/db";
 import { HttpError } from "../errors.ts";
+import type { AccessChanged } from "../live/gateway.ts";
 import { publicUser } from "../users.ts";
 import { email, text } from "../validation.ts";
 import { createWorkspace } from "../workspaces/routes.ts";
@@ -22,11 +23,12 @@ const passwordBody = z.object({ currentPassword: z.string().max(128), newPasswor
 export interface AuthDeps {
   db: PrismaClient;
   tokens: TokenService;
+  accessChanged: AccessChanged;
   /** Attempts allowed per IP address in 15 minutes. */
   authRateLimit: number;
 }
 
-export function authRoutes({ db, tokens, authRateLimit }: AuthDeps): Router {
+export function authRoutes({ db, tokens, accessChanged, authRateLimit }: AuthDeps): Router {
   const router = Router();
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -93,6 +95,7 @@ export function authRoutes({ db, tokens, authRateLimit }: AuthDeps): Router {
       where: { id },
       data: { passwordHash: await hashPassword(body.newPassword), tokenVersion: { increment: 1 } },
     });
+    await accessChanged({ userId: id });
     // Every older token is now invalid, so give this session a new one.
     res.json({ token: await tokens.issue(user) });
   });

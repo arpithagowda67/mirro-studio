@@ -48,6 +48,7 @@ model User {
   workspaces    WorkspaceMember[]
   boards        BoardMember[]
   createdBoards Board[]
+  sessions      BoardSession[]
   versions      BoardVersion[]
   comments      Comment[]
   mentions      Mention[]
@@ -89,6 +90,7 @@ model Board {
   members       BoardMember[]
   shareLinks    ShareLink[]
   updates       BoardUpdate[]
+  sessions      BoardSession[]
   snapshots     BoardSnapshot[]
   versions      BoardVersion[]
   comments      Comment[]
@@ -133,6 +135,20 @@ model BoardUpdate {
   board     Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
 
   @@index([boardId, id])
+}
+
+/// Who owns each Yjs client ID that has written to a board. Kept by the server, because the document
+/// itself can't prove it. Never remove a row while the board holds anything by that client.
+model BoardSession {
+  boardId   String
+  session   String
+  userId    String
+  createdAt DateTime @default(now())
+  board     Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([boardId, session])
+  @@index([userId])
 }
 
 /// Full Yjs state covering every update up to and including lastUpdateId.

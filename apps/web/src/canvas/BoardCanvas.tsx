@@ -1,14 +1,19 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
+import type { Role } from "../lib/roles.ts";
+import { BoardEnded, BoardNotices, LiveStatus } from "./BoardNotices.tsx";
 import { byStackingOrder } from "./changes.ts";
+import { connectCanvas, createLiveCanvas } from "./connectCanvas.ts";
 import { boundsOf, overlaps } from "./geometry.ts";
+import type { LiveBoard } from "./live.ts";
 import { ObjectView } from "./ObjectView.tsx";
-import { RecoveryScreen } from "./RecoveryScreen.tsx";
+import { OthersLayer } from "./OthersLayer.tsx";
+import { drawnByOthers, withPreview } from "./presence.ts";
+import { getLiveBoard, holdLiveBoard } from "./openBoards.ts";
 import { SelectionBar } from "./SelectionBar.tsx";
 import { SelectionLayer } from "./SelectionLayer.tsx";
-import { boardKey, drawable, readBoard, repairBoard, type SaveStatus } from "./storage.ts";
-import type { Objects } from "./types.ts";
-import { CanvasContext, createCanvasStore, useCanvas, useCanvasStore } from "./store.ts";
-import { connectStorage } from "./sync.ts";
+import { boardKey } from "./storage.ts";
+import { CanvasContext, useCanvas, useCanvasStore } from "./store.ts";
 import { Toolbar } from "./Toolbar.tsx";
 import { useGestures } from "./useGestures.ts";
 import { useShortcuts } from "./useShortcuts.ts";
@@ -20,35 +25,41 @@ const TILE = 200;
 interface BoardCanvasProps {
   boardId: string;
   userId: string;
-  readOnly: boolean;
+  /** Called when the role on the live board is known, and whenever it changes. */
+  onRole(role: Role): void;
 }
 
-/** The whiteboard for one board. Give it a new `key` when any of its props change. */
-export function BoardCanvas({ boardId, userId, readOnly }: BoardCanvasProps) {
-  const storageKey = boardKey(userId, boardId);
-  const [stored, setStored] = useState(() => readBoard(storageKey));
-  if (stored.status === "damaged") {
-    return <RecoveryScreen storageKey={storageKey} damaged={stored} onRepaired={() => setStored(readBoard(storageKey))} />;
-  }
-  return <Canvas entries={stored.entries} storageKey={storageKey} readOnly={readOnly} />;
-}
-
-function Canvas({ entries, storageKey, readOnly }: { entries: Objects; storageKey: string; readOnly: boolean }) {
-  const [store] = useState(() => createCanvasStore(drawable(entries), readOnly));
-  const [status, setStatus] = useState<SaveStatus>("saved");
-  const connection = useRef<ReturnType<typeof connectStorage>>(null);
+/** The whiteboard for one board. Give it a new `key` when the board or the user changes. */
+export function BoardCanvas({ boardId, userId, onRole }: BoardCanvasProps) {
+  const [live] = useState(() => getLiveBoard(userId, boardId));
+  useEffect(() => holdLiveBoard(live), [live]);
+  const { loaded, ended, role } = useStore(live.state);
   useEffect(() => {
-    const current = connectStorage(store, storageKey, setStatus);
-    connection.current = current;
-    return () => current.disconnect();
-  }, [store, storageKey]);
+    if (role) onRole(role);
+  }, [role, onRole]);
 
-  /** The stored copy was damaged while this board was open: keep it aside and save this one. */
-  const replaceDamaged = useCallback(() => {
-    if (!repairBoard(storageKey, store.getState().objects)) return setStatus("full");
-    setStatus("saved");
-    connection.current?.save();
-  }, [store, storageKey]);
+  if (ended) return <BoardEnded live={live} ended={ended} />;
+  if (!loaded) return <LoadingBoard />;
+  return <Canvas live={live} boardId={boardId} storageKey={boardKey(userId, boardId)} />;
+}
+
+function LoadingBoard() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <p role="status" className="grid size-full place-items-center px-8 text-center text-sm text-muted">
+      {slow ? "Still trying to reach the server. The board opens as soon as it answers." : "Loading the board…"}
+    </p>
+  );
+}
+
+function Canvas({ live, boardId, storageKey }: { live: LiveBoard; boardId: string; storageKey: string }) {
+  const [store] = useState(() => createLiveCanvas(live));
+  useEffect(() => connectCanvas(store, live), [store, live]);
+  const readOnly = useStore(store, (s) => s.readOnly);
 
   return (
     <CanvasContext value={store}>
@@ -65,21 +76,8 @@ function Canvas({ entries, storageKey, readOnly }: { entries: Objects; storageKe
         {!readOnly && <SelectionBar />}
         {!readOnly && <Toolbar />}
         <ZoomControls />
-        <div
-          role="status"
-          className={`pointer-events-none absolute top-3 left-3 max-w-[45%] rounded-lg bg-white/80 px-2 py-1 text-xs sm:left-4 ${status === "saved" ? "text-muted" : "text-red-700"}`}
-        >
-          {status === "full" && "Not saved: this browser's storage is full or blocked"}
-          {status === "damaged" && (
-            <>
-              Not saved: the stored copy was damaged.{" "}
-              <button type="button" onClick={replaceDamaged} className="pointer-events-auto underline underline-offset-2">
-                Save this version
-              </button>
-            </>
-          )}
-          {status === "saved" && (readOnly ? "View only · Showing this browser's copy" : "Saved in this browser only")}
-        </div>
+        <LiveStatus live={live} />
+        <BoardNotices live={live} boardId={boardId} storageKey={storageKey} />
       </div>
     </CanvasContext>
   );
@@ -134,6 +132,7 @@ function Surface() {
         <VisibleObjects />
       </div>
       <SelectionLayer />
+      <OthersLayer />
     </div>
   );
 }
@@ -142,19 +141,27 @@ function Surface() {
 const VisibleObjects = memo(function VisibleObjects() {
   const objects = useCanvas((s) => s.objects);
   const editingId = useCanvas((s) => s.editingId);
+  const unsaved = useCanvas((s) => s.unsaved);
+  const previews = useCanvas((s) => s.previews);
   // The list is worked out again only after panning a whole tile, not on every frame.
   const column = useCanvas((s) => Math.floor(-s.viewport.x / TILE));
   const row = useCanvas((s) => Math.floor(-s.viewport.y / TILE));
   const zoom = useCanvas((s) => s.viewport.zoom);
   const screen = useCanvas((s) => s.screen);
   const sorted = useMemo(() => Object.values(objects).sort(byStackingOrder), [objects]);
+  // Show what others are dragging where they have it, except what this user is changing right now.
+  const shown = useMemo(() => {
+    if (previews.size === 0) return sorted;
+    const placed = sorted.map((o) => (o.id in unsaved || o.id === editingId ? o : withPreview(o, previews.get(o.id))));
+    return [...placed, ...drawnByOthers(previews, objects)];
+  }, [sorted, previews, unsaved, editingId, objects]);
   const area = {
     x: ((column - 1) * TILE) / zoom,
     y: ((row - 1) * TILE) / zoom,
     w: (screen.w + TILE * 3) / zoom,
     h: (screen.h + TILE * 3) / zoom,
   };
-  return sorted
+  return shown
     .filter((o) => o.id === editingId || overlaps(boundsOf(o), area))
     .map((o) => <ObjectView key={o.id} object={o} editing={o.id === editingId} />);
 });
@@ -169,7 +176,7 @@ function EmptyHint() {
         <p className="font-medium">This board is empty</p>
         <p className="mt-1 text-sm text-muted">
           {readOnly
-            ? "Boards aren't shared between browsers yet, so other people's work doesn't show here."
+            ? "What others add shows up here right away."
             : "Pick a tool to start, or press N and click to add a sticky note."}
         </p>
       </div>

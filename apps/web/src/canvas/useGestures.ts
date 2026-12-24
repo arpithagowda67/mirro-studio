@@ -36,11 +36,18 @@ export function useGestures(surface: RefObject<HTMLDivElement | null>) {
     // React's wheel listeners are passive, so this one is added by hand to stop the page from zooming.
     element.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown, { capture: true });
+    // Switching to another tab doesn't count as leaving the canvas for the browser.
+    const onHide = () => {
+      if (document.hidden) store.setState({ pointer: null });
+    };
+    document.addEventListener("visibilitychange", onHide);
     return () => {
       element.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown, { capture: true });
+      document.removeEventListener("visibilitychange", onHide);
+      store.setState({ pointer: null });
     };
-  }, [gestures, surface]);
+  }, [gestures, store, surface]);
 
   return {
     onPointerDown(event: PointerEvent) {
@@ -59,7 +66,13 @@ export function useGestures(surface: RefObject<HTMLDivElement | null>) {
         middleButton: event.button === 1,
       });
     },
-    onPointerMove: (event: PointerEvent) => gestures.move(event.pointerId, localPoint(event)),
+    onPointerMove(event: PointerEvent) {
+      const point = localPoint(event);
+      store.setState({ pointer: point });
+      gestures.move(event.pointerId, point);
+    },
+    /** Also happens when a finger is lifted. */
+    onPointerLeave: () => store.setState({ pointer: null }),
     onPointerUp: (event: PointerEvent) => gestures.release(event.pointerId, localPoint(event), event.timeStamp),
     onPointerCancel: (event: PointerEvent) => gestures.lose(event.pointerId),
   };

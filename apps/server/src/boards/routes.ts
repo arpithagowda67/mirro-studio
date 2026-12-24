@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma, PrismaClient, Role } from "@mirro/db";
 import { effectiveBoardRole, membershipsOf, requireBoardRole, requireWorkspaceRole } from "../access.ts";
 import { currentUser } from "../auth/middleware.ts";
+import type { AccessChanged } from "../live/gateway.ts";
 import { idParam, text } from "../validation.ts";
 
 const titleBody = z.object({ title: text(120) });
@@ -22,7 +23,7 @@ const publicBoard = (board: BoardWithWorkspace, role: Role) => ({
   workspace: { id: board.workspaceId, name: board.workspace.name },
 });
 
-export function boardRoutes(db: PrismaClient): Router {
+export function boardRoutes(db: PrismaClient, accessChanged: AccessChanged): Router {
   const router = Router();
 
   // Every board the user can open, most recently changed first.
@@ -77,6 +78,7 @@ export function boardRoutes(db: PrismaClient): Router {
     const id = idParam(req, "boardId");
     await requireBoardRole(db, currentUser(req).id, id, "OWNER");
     await db.board.deleteMany({ where: { id } });
+    await accessChanged({ boardId: id });
     res.status(204).end();
   });
 

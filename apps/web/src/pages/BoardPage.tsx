@@ -1,14 +1,15 @@
 import { Pencil, Share2, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { BoardCanvas } from "../canvas/BoardCanvas.tsx";
-import { forgetBoard } from "../canvas/storage.ts";
+import { readOldCopy } from "../canvas/oldCopy.ts";
+import { boardKey, forgetBoard } from "../canvas/storage.ts";
 import type { Board } from "../components/BoardList.tsx";
 import { NameDialog } from "../components/NameDialog.tsx";
 import { ShareDialog } from "../components/ShareDialog.tsx";
 import { Button, ConfirmDialog, ErrorNote, Loading } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
-import { canEdit, roleLabel } from "../lib/roles.ts";
+import { canEdit, roleLabel, type Role } from "../lib/roles.ts";
 import { useSession } from "../lib/session.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
@@ -24,6 +25,16 @@ export function BoardPage() {
   const { lastData: loaded, error, reload } = useLoad<{ board: Board }>(path);
   const [dialog, setDialog] = useState<"rename" | "delete" | "share" | null>(null);
   const deletion = useSubmit();
+
+  const shownRole = useRef<Role>(undefined);
+  shownRole.current = loaded?.board.role;
+  // The live board hears of a new role first. Load the rest of the page again to match.
+  const onRole = useCallback(
+    (role: Role) => {
+      if (role !== shownRole.current) reload();
+    },
+    [reload],
+  );
 
   if (error && !loaded) {
     return (
@@ -79,7 +90,7 @@ export function BoardPage() {
       )}
 
       <div className="min-h-0 flex-1">
-        <BoardCanvas key={`${userId}:${board.id}:${editable}`} boardId={board.id} userId={userId} readOnly={!editable} />
+        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} />
       </div>
 
       {dialog === "share" && isOwner && (
@@ -103,7 +114,11 @@ export function BoardPage() {
       {dialog === "delete" && (
         <ConfirmDialog
           title={`Delete ${board.title}?`}
-          message="This permanently deletes the board for everyone."
+          message={
+            readOldCopy(boardKey(userId, board.id))
+              ? "This permanently deletes the board for everyone. It also deletes the older copy of it in this browser. To keep that, cancel and download it first."
+              : "This permanently deletes the board for everyone."
+          }
           action="Delete board"
           busy={deletion.busy}
           error={deletion.error}

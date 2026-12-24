@@ -1,8 +1,8 @@
 import { applyChanges, reuseObjects } from "./changes.ts";
 import { COLORS, OBJECT_TYPES, type CanvasObject, type Changes, type Objects } from "./types.ts";
 
-// Until boards are stored on the server (Phases 4 and 5), each browser keeps its own copy.
-// The copy belongs to one user and one board.
+// Before boards were shared, each browser kept its own copy, for one user and one board. The app only
+// reads such copies now (see oldCopy.ts).
 
 export const boardKey = (userId: string, boardId: string) => `mirro.board.${userId}.${boardId}`;
 const backupPrefix = (key: string) => `${key}.damaged.`;
@@ -51,7 +51,7 @@ export function parseBoard(raw: string | null): ReadResult {
   if (!board || !Array.isArray(list)) return { status: "damaged", entries: {}, raw };
   const readable = list.filter(isReadable);
   const entries = Object.fromEntries(readable.map((o) => [o.id, o]));
-  return readable.length === list.length 
+  return readable.length === list.length
     ? { status: "ok", entries, rev: board.rev ?? null, base: board.base ?? null }
     : { status: "damaged", entries, raw };
 }

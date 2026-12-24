@@ -5,6 +5,7 @@ import type { PrismaClient } from "@mirro/db";
 import { effectiveBoardRole, hasRole, membershipsOf, requireBoardRole } from "../access.ts";
 import { currentUser } from "../auth/middleware.ts";
 import { HttpError } from "../errors.ts";
+import type { AccessChanged } from "../live/gateway.ts";
 import { publicUser } from "../users.ts";
 import { email, idParam, role } from "../validation.ts";
 
@@ -14,7 +15,7 @@ const roleBody = z.object({ role });
 const linkBody = z.object({ role: role.exclude(["OWNER"]) });
 
 /** Who can open a board: its people and its share links. Managing either takes a board owner. */
-export function sharingRoutes(db: PrismaClient): Router {
+export function sharingRoutes(db: PrismaClient, accessChanged: AccessChanged): Router {
   const router = Router();
 
   router.get("/boards/:boardId/members", async (req, res) => {
@@ -53,6 +54,7 @@ export function sharingRoutes(db: PrismaClient): Router {
       create: { boardId, userId, role: newRole },
       update: { role: newRole },
     });
+    await accessChanged({ boardId, userId });
   }
 
   router.post("/boards/:boardId/members", async (req, res) => {
@@ -83,6 +85,7 @@ export function sharingRoutes(db: PrismaClient): Router {
     const userId = idParam(req, "userId");
     await requireBoardRole(db, currentUser(req).id, boardId, "OWNER");
     const { count } = await db.boardMember.deleteMany({ where: { boardId, userId } });
+    await accessChanged({ boardId, userId });
     if (count === 0) throw new HttpError(404, "Member not found");
     res.status(204).end();
   });
@@ -149,6 +152,7 @@ export function sharingRoutes(db: PrismaClient): Router {
         create: { boardId, userId, role: linkRole },
         update: { role: linkRole },
       });
+      await accessChanged({ boardId, userId });
     }
     res.json({ boardId });
   });

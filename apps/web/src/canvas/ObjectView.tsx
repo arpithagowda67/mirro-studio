@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useRef } from "react";
+import { moveCaret } from "./caret.ts";
 import { boundsOf } from "./geometry.ts";
 import { ELLIPSE_INSET, fitHeight, TEXT_PADDING } from "./measure.ts";
 import { PALETTE } from "./palette.ts";
@@ -50,11 +51,17 @@ export const ObjectView = memo(function ObjectView({ object, editing }: { object
 function TextEditor({ object }: { object: CanvasObject }) {
   const store = useCanvasStore();
   const ref = useRef<HTMLTextAreaElement>(null);
+  /** The text and selection as the user last left them. */
+  const caret = useRef({ text: object.text, start: 0, end: 0 });
+  const noteCaret = ({ value, selectionStart, selectionEnd }: HTMLTextAreaElement) => {
+    caret.current = { text: value, start: selectionStart, end: selectionEnd };
+  };
 
   useLayoutEffect(() => {
     const input = ref.current!;
     input.focus({ preventScroll: true });
     input.select();
+    noteCaret(input);
   }, []);
 
   /** Makes the field exactly as tall as its text. */
@@ -65,6 +72,13 @@ function TextEditor({ object }: { object: CanvasObject }) {
     return input.scrollHeight;
   }
   useLayoutEffect(() => {
+    // Someone else changed the text, and the browser has put the caret at the end.
+    const { text, start, end } = caret.current;
+    if (text !== object.text) {
+      const move = (position: number) => moveCaret(text, object.text, position);
+      ref.current!.setSelectionRange(move(start), move(end));
+      noteCaret(ref.current!);
+    }
     fitField();
   }, [object.text, object.w]);
 
@@ -76,7 +90,12 @@ function TextEditor({ object }: { object: CanvasObject }) {
       placeholder="Type something"
       maxLength={MAX_TEXT}
       value={object.text}
+      onSelect={(event) => {
+        // While someone else's change is being shown, the position is not the user's.
+        if (event.currentTarget.value === caret.current.text) noteCaret(event.currentTarget);
+      }}
       onChange={(event) => {
+        noteCaret(event.currentTarget);
         store.getState().preview({ [object.id]: { text: event.target.value, h: fitHeight(object, fitField()) } });
       }}
       onBlur={() => store.getState().finishEdit()}

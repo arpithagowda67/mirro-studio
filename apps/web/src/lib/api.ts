@@ -1,5 +1,5 @@
 // Empty in development, where Vite proxies /api to the local server.
-const baseUrl: string = import.meta.env.VITE_API_URL ?? "";
+export const baseUrl: string = import.meta.env.VITE_API_URL ?? "";
 
 export class ApiError extends Error {
   constructor(
@@ -20,12 +20,13 @@ export const setTokenSource = (source: TokenSource) => {
 };
 
 /** Every call to the backend goes through here: adds the token and turns failures into ApiError. */
-export async function api<T = void>(path: string, method = "GET", body?: unknown): Promise<T> {
+export async function api<T = void>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
   const token = tokenSource.get();
   let res: Response;
   try {
     res = await fetch(`${baseUrl}/api${path}`, {
       method,
+      signal,
       headers: {
         ...(token && { Authorization: `Bearer ${token}` }),
         ...(body !== undefined && { "Content-Type": "application/json" }),

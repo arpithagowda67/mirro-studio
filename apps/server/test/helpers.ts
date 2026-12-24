@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pino } from "pino";
 import { createDb } from "@mirro/db";
-import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
+import type { LiveOptions } from "../src/live/gateway.ts";
+import { createApi } from "../src/server.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required to run the tests");
@@ -12,14 +12,12 @@ export const testUrl: string = databaseUrl;
 export const testSecret = "test-secret-that-is-at-least-32-characters";
 
 /** Starts the real app on a free port against the test database. */
-export async function startApi(url = testUrl, authRateLimit = 10_000) {
+export async function startApi(url = testUrl, authRateLimit = 10_000, live?: LiveOptions) {
   const config = loadConfig({ DATABASE_URL: url, JWT_SECRET: testSecret, WEB_ORIGIN: "http://web.test" });
   const db = createDb(url);
-  const app = createApp({ config, db, log: pino({ level: "silent" }), authRateLimit });
-  const server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, () => resolve(s));
-  });
-  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const api = createApi({ config, db, log: pino({ level: "silent" }), authRateLimit, live });
+  await new Promise<void>((resolve) => api.server.listen(0, resolve));
+  const base = `http://localhost:${(api.server.address() as AddressInfo).port}`;
 
   /** Sends JSON as an optional signed-in user and returns the status and parsed body. */
   async function call(method: string, path: string, token?: string, body?: unknown) {
@@ -44,7 +42,7 @@ export async function startApi(url = testUrl, authRateLimit = 10_000) {
   }
 
   async function stop() {
-    await new Promise((resolve) => server.close(resolve));
+    await api.close();
     await db.$disconnect();
   }
   return { url: base, db, call, register, stop };

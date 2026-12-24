@@ -4,6 +4,7 @@ import { Prisma, type PrismaClient, type Role } from "@mirro/db";
 import { requireWorkspaceRole } from "../access.ts";
 import { currentUser } from "../auth/middleware.ts";
 import { HttpError } from "../errors.ts";
+import type { AccessChanged } from "../live/gateway.ts";
 import { publicUser } from "../users.ts";
 import { email, idParam, role, text } from "../validation.ts";
 
@@ -15,7 +16,7 @@ const roleBody = z.object({ role });
 export const createWorkspace = (db: Pick<PrismaClient, "workspace">, userId: string, name: string) =>
   db.workspace.create({ data: { name, members: { create: { userId, role: "OWNER" } } } });
 
-export function workspaceRoutes(db: PrismaClient): Router {
+export function workspaceRoutes(db: PrismaClient, accessChanged: AccessChanged): Router {
   const router = Router();
 
   router.get("/workspaces", async (req, res) => {
@@ -60,6 +61,7 @@ export function workspaceRoutes(db: PrismaClient): Router {
     const id = idParam(req, "workspaceId");
     await requireWorkspaceRole(db, currentUser(req).id, id, "OWNER");
     await db.workspace.deleteMany({ where: { id } });
+    await accessChanged({});
     res.status(204).end();
   });
 
@@ -77,6 +79,7 @@ export function workspaceRoutes(db: PrismaClient): Router {
         }
         throw err;
       });
+    await accessChanged({ userId: user.id });
     res.status(201).json({ member: { ...publicUser(user), role: body.role } });
   });
 
@@ -106,6 +109,7 @@ export function workspaceRoutes(db: PrismaClient): Router {
       });
       if (count === 0) throw new HttpError(404, "Member not found");
     });
+    await accessChanged({ userId });
     res.status(204).end();
   });
 
@@ -121,6 +125,7 @@ export function workspaceRoutes(db: PrismaClient): Router {
       // Also drop their board-level roles, or they would keep access to boards they created.
       await tx.boardMember.deleteMany({ where: { userId, board: { workspaceId } } });
     });
+    await accessChanged({ userId });
     res.status(204).end();
   });
 
