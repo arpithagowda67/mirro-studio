@@ -57,7 +57,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 
     $env:DATABASE_URL = "<the value of TEST_DATABASE_URL>"; .\mirro npm run db:deploy; Remove-Item Env:DATABASE_URL
 
-Phase 4 uses `BoardUpdate` (every saved edit) and `BoardSession`. The tables for snapshots, versions, comments, mentions,
+The app uses `BoardUpdate` (saved edits), `BoardSnapshot` and `BoardSession`. The tables for versions, comments, mentions,
 notifications and AI exist but are still unused.
 
 ### Tests and checks
@@ -67,6 +67,7 @@ notifications and AI exist but are still unused.
     .\mirro npm test -w @mirro/server                  # API and live server
     .\mirro npm test -w @mirro/web                     # canvas; its live tests start a real server
     .\mirro npm test -w @mirro/web -- six-users        # six people on one board
+    .\mirro npm run bench -w @mirro/server             # speed with 100, 2,000 and 10,000 objects; about a minute
     .\mirro npm run typecheck                          # all five packages
     .\mirro npm run build                              # the web app, into apps/web/dist
 
@@ -76,7 +77,7 @@ notifications and AI exist but are still unused.
 - [x] 2. Auth, workspaces, boards, roles, share links
 - [x] 3. Canvas
 - [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
-- [ ] 5. Snapshots, offline storage, version history, permanent removal of deleted objects
+- [ ] 5. Snapshots (done, see below), offline storage, version history, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
 - [ ] 7. AI facilitator
 - [ ] 8. Wider tests, 2,000-object performance (the evaluation API is done, see below)
@@ -85,9 +86,9 @@ notifications and AI exist but are still unused.
 
 ### Phase 4 and phase 5: what works and what doesn't yet
 
-| Works now (phase 4) | Planned (phase 5, not started) |
+| Works now | Planned (rest of phase 5) |
 |---|---|
-| Every edit is saved in PostgreSQL before it counts as saved | Snapshots, so that a board's saved edits don't grow without end |
+| Every edit is saved in PostgreSQL before it counts as saved. Snapshots keep the saved edits from piling up | |
 | Editing goes on during a lost connection while the tab stays open | Unsent edits that survive closing the tab |
 | Deleted objects disappear for everyone and stay away | Removing their content from the database for good |
 | Undo and redo of your own edits until you reload | Version history: seeing and restoring earlier states of a board |
@@ -149,8 +150,46 @@ Found and fixed by this final round:
   API and the database have the same board.
 - 51 browser checks in headless Edge pass: the 45 from phase 4 and 6 for frames and the API, one of them with six windows
   and 120 requests at once.
-- On one computer with a local database: about 12 ms per request one after another; 1,500 creations at once over 100
-  connections took 3.0 s; reading 2,131 objects took 40 ms. A hosted database will be slower.
+- Speed: see "Speed" below.
+
+## Verified on 25 Dec, snapshots and creation speed
+
+- 312 server tests (24 of them for snapshots), 140 web tests and 78 board tests pass; type checks pass in all five
+  packages; the web build succeeds.
+- The same 51 browser checks in headless Edge pass.
+- A real server was killed 6 times under 50 parallel requests: none of 2,315 confirmed creations was lost.
+
+## Snapshots (`apps/server/src/live/storage.ts`)
+
+- **Two tables.** `BoardUpdate` has every saved edit in order. `BoardSnapshot` has the whole Yjs document as it was after
+  the edit `lastUpdateId`, behind a SHA-256 checksum over the board, that number and the content.
+- **Loading:** the newest intact snapshot, then the edits after it.
+- **When:** after 500 saved edits, also when an old board with more than that is opened.
+- **How:** between two edits the document is encoded. The next edits don't wait for the rest: a separate thread loads the
+  bytes like a restarted server would, and the result has to equal the original. Then one transaction locks the board's
+  row for a moment, checks that the database has exactly the edits that this server knows, and stores the snapshot.
+- **Edits are removed only when two intact snapshots contain them,** both committed and read back. So there are always two
+  snapshots, and at least the edits since the older one.
+- **If the newest snapshot is damaged,** the one before and the edits since give the same board, and a new snapshot takes its
+  place. If none is intact and edits have been removed, the board doesn't open. It never shows only a part.
+- **If making one fails,** it is tried again after 30 seconds at the earliest. All edits are still there.
+- A snapshot changes nothing in the document: deletion marks, edit counts and owners (`BoardSession`) stay, so Delete and
+  undo work as before, and someone who was offline can still send their edits.
+
+### Speed
+
+`npm run bench -w @mirro/server`, one computer with a local database, before (`59cebe0`) and after. Every object was also
+moved once. A hosted database will be slower, and repeated runs differ by about a fifth.
+
+| Objects | 1,500 creations at once, before | after | One creation, before | after |
+|---|---|---|---|---|
+| 100 | 7.2 to 8.4 s | 3.9 to 5.0 s | 12 to 18 ms | 11 to 16 ms |
+| 2,000 | 14.7 to 15.3 s | 4.3 to 5.6 s | 16 to 28 ms | 12 to 14 ms |
+| 10,000 | 55.8 s | 5.6 to 6.5 s | 53 ms | 10 to 17 ms |
+
+- The cause was `topZ`, which read every object for each creation. It now follows the highest `z` as objects change, and
+  looks through the numbers again only after the highest object went away or moved down.
+- For a snapshot, the server stands still for about 0.05 s with 2,000 objects and 0.1 s with 10,000.
 
 ## Evaluation API (`apps/server/src/boards/evaluation.ts`)
 
@@ -335,7 +374,6 @@ is one Yjs update.
   is in memory and never hears of edits made through another server. With two running, people would see different
   boards, and an edit that builds on something the other server saved would be refused (`4409`) and dropped from that
   tab. What is already saved is never damaged. More servers need a message channel between them.
-- The log in `BoardUpdate` grows with every edit until phase 5 adds snapshots.
 
 ## Roles
 

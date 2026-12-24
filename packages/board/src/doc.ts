@@ -61,14 +61,54 @@ export function readObject(doc: Y.Doc, id: string): CanvasObject | null {
   return isCanvasObject(object) ? object : null;
 }
 
-/** The highest z on the board, or 0. New objects go above it. */
-export function topZ(doc: Y.Doc): number {
-  let top = 0;
-  for (const [id, shared] of objectsOf(doc).entries()) {
-    const z = shared instanceof Y.Map ? shared.get("z") : undefined;
-    if (typeof z === "number" && z > top && isPresent(doc, id)) top = z;
+/** Follows the highest z of a document, because reading every object for each new one is slow on a large board. */
+class HighestZ {
+  readonly #doc: Y.Doc;
+  /** The z of every object that is on the board. */
+  readonly #all = new Map<string, number>();
+  #top = 0;
+  /** What was highest has gone or moved down, so the next one has to be looked up. */
+  #outdated = false;
+
+  constructor(doc: Y.Doc) {
+    this.#doc = doc;
+    this.#update(objectsOf(doc).keys());
+    onObjectsChanged(doc, (ids) => this.#update(ids));
   }
-  return top;
+
+  #update(ids: Iterable<string>) {
+    for (const id of ids) {
+      const before = this.#all.get(id);
+      const shared: unknown = objectsOf(this.#doc).get(id);
+      const z = shared instanceof Y.Map && isPresent(this.#doc, id) ? shared.get("z") : undefined;
+      if (typeof z === "number") this.#all.set(id, z);
+      else this.#all.delete(id);
+      if (typeof z === "number" && z >= this.#top) {
+        this.#top = z;
+        this.#outdated = false;
+      } else if (before === this.#top) this.#outdated = true;
+    }
+  }
+
+  get(): number {
+    if (this.#outdated) {
+      this.#top = 0;
+      for (const z of this.#all.values()) if (z > this.#top) this.#top = z;
+      this.#outdated = false;
+    }
+    return this.#top;
+  }
+}
+const highest = new WeakMap<Y.Doc, HighestZ>();
+
+/**
+ * The highest z on the board, or 0. New objects go above it. Within a transaction, this is what it
+ * was when the transaction began.
+ */
+export function topZ(doc: Y.Doc): number {
+  let top = highest.get(doc);
+  if (!top) highest.set(doc, (top = new HighestZ(doc)));
+  return top.get();
 }
 
 /**

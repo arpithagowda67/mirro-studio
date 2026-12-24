@@ -49,6 +49,8 @@ export interface LiveOptions {
   joinTimeoutMs?: number;
   /** How often to look for lost connections and for access that changed outside this server. */
   checkEveryMs?: number;
+  /** After how many saved edits a board gets a new snapshot. */
+  snapshotEvery?: number;
 }
 
 export interface LiveDeps extends LiveOptions {
@@ -78,7 +80,7 @@ export interface BoardAccess {
 }
 
 /** The live connections of this server: who is connected to which board. */
-export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000 }: LiveDeps) {
+export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000, snapshotEvery = 500 }: LiveDeps) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
   const rooms = new Map<string, Room>();
   let closing = false;
@@ -86,7 +88,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   function roomOf(boardId: string): Room {
     let room = rooms.get(boardId);
     if (!room) {
-      const created: Room = new Room(boardId, db, log, (err) => {
+      const created: Room = new Room(boardId, db, log, snapshotEvery, (err) => {
         if (err) log.error({ err, boardId }, "Live board failed; everyone on it has to reconnect");
         if (rooms.get(boardId) === created) rooms.delete(boardId);
       });

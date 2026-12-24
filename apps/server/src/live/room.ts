@@ -9,6 +9,7 @@ import type { PrismaClient, Role } from "@mirro/db";
 import { hasRole, liveDenial, loadBoardAccess, lockBoardAccess, type LiveAccess, type LiveUser } from "../access.ts";
 import { HttpError } from "../errors.ts";
 import { PresenceBoard, type Participant } from "./presence.ts";
+import { loadBoard, removeCovered, saveSnapshot, type Stored } from "./storage.ts";
 
 /** One browser tab that is connected to a board. */
 export interface Connection extends LiveUser, Participant {
@@ -56,8 +57,7 @@ const userOf = (edit: Edit) => (isApiEdit(edit) ? edit.by.userId : edit.from.use
 export class RoomFailed extends Error {}
 
 /** The document as the database has it. */
-interface Loaded {
-  doc: Y.Doc;
+interface Loaded extends Stored {
   /** Reviews what the last update changed. */
   review: () => Review;
   /** Which user each session belongs to: the first one to write with it. */
@@ -74,6 +74,8 @@ interface Member {
 const TRANSACTION = { maxWait: 5_000, timeout: 10_000 };
 /** How long a board stays loaded after an API request, so that the next one doesn't have to load it again. */
 const KEEP_MS = 30_000;
+/** How long to wait before trying again after a snapshot failed. */
+const SNAPSHOT_RETRY_MS = 30_000;
 
 class RejectedUpdate extends Error {
   constructor(
@@ -105,11 +107,16 @@ export class Room {
   #lastTask: Promise<void> = Promise.resolve();
   #tasks = 0;
   #failed = false;
+  #nextSnapshot = 0;
+  /** The snapshot that is being made, if any. */
+  #snapshot: Promise<void> | null = null;
 
   constructor(
     private readonly boardId: string,
     private readonly db: PrismaClient,
     private readonly log: Logger,
+    /** After how many saved edits to make a new snapshot. */
+    private readonly snapshotEvery: number,
     /** Called when nobody is here and nothing is left to do, or when the room can't go on. */
     private readonly onDone: (error?: unknown) => void,
   ) {}
@@ -234,12 +241,13 @@ export class Room {
     });
   }
 
-  /** Saves everything that has arrived, then disconnects everyone. */
+  /** Saves everything that has arrived, disconnects everyone, and finishes a snapshot under way. */
   async close(code: CloseCode): Promise<void> {
     await this.#run(async () => {
       for (const connection of [...this.#present.keys()]) this.#remove(connection, code);
       this.#keepUntil = 0;
     });
+    await this.#snapshot;
   }
 
   #run(task: () => Promise<void>, joining?: Connection): Promise<void> {
@@ -247,7 +255,10 @@ export class Room {
     this.#lastTask = this.#lastTask.then(async () => {
       try {
         if (this.#failed) joining?.close(CLOSE.tryAgain);
-        else await task();
+        else {
+          await task();
+          this.#snapshotIfDue();
+        }
       } catch (error) {
         joining?.close(CLOSE.tryAgain);
         this.#fail(error);
@@ -256,6 +267,29 @@ export class Room {
       this.#checkDone();
     });
     return this.#lastTask;
+  }
+
+  /**
+   * Called between two tasks, when the document is exactly what is in the database. The next task
+   * doesn't wait for the snapshot, so people go on editing. A failure does no harm, because the edits
+   * themselves are saved.
+   */
+  #snapshotIfDue() {
+    const board = this.#board;
+    if (!board || this.#snapshot || (board.tail < this.snapshotEvery && !board.damaged) || Date.now() < this.#nextSnapshot) return;
+    // Counts as a task, so that the room stays until it is done.
+    this.#tasks++;
+    this.#snapshot = saveSnapshot(this.db, this.boardId, board)
+      .then(() => removeCovered(this.db, this.boardId))
+      .catch((err: unknown) => {
+        this.#nextSnapshot = Date.now() + SNAPSHOT_RETRY_MS;
+        this.log.warn({ err, boardId: this.boardId }, "Could not make a snapshot of a board; trying again later");
+      })
+      .finally(() => {
+        this.#snapshot = null;
+        this.#tasks--;
+        this.#checkDone();
+      });
   }
 
   #checkDone() {
@@ -290,18 +324,12 @@ export class Room {
     connection.close(code);
   }
 
-  async #load(db: Pick<PrismaClient, "boardUpdate" | "boardSession"> = this.db): Promise<Loaded> {
-    const rows = await db.boardUpdate.findMany({
-      where: { boardId: this.boardId },
-      orderBy: { id: "asc" },
-      select: { data: true },
-    });
+  async #load(db: Pick<PrismaClient, "boardUpdate" | "boardSnapshot" | "boardSession"> = this.db): Promise<Loaded> {
+    const stored = await loadBoard(db, this.boardId, this.log);
     const sessions = await db.boardSession.findMany({ where: { boardId: this.boardId } });
-    const doc = new Y.Doc();
-    doc.transact(() => rows.forEach((row) => Y.applyUpdate(doc, row.data)));
     return {
-      doc,
-      review: reviewChanges(doc),
+      ...stored,
+      review: reviewChanges(stored.doc),
       owners: new Map(sessions.map(({ session, userId }) => [session, userId])),
     };
   }
@@ -370,7 +398,9 @@ export class Room {
         owners.set(session, by.userId);
         await tx.boardSession.create({ data: { boardId: this.boardId, session, userId: by.userId } });
         const data = new Uint8Array(Y.encodeStateAsUpdate(doc, before));
-        await tx.boardUpdate.create({ data: { boardId: this.boardId, data } });
+        const { id } = await tx.boardUpdate.create({ data: { boardId: this.boardId, data }, select: { id: true } });
+        board.lastId = id;
+        board.tail++;
       }
       return { board, added };
     }, TRANSACTION);
@@ -392,7 +422,7 @@ export class Room {
     /** What to tell those who asked through the API, once this is saved. */
     const answers: (() => void)[] = [];
     const sessions: { boardId: string; session: string; userId: string }[] = [];
-    await this.db.$transaction(async (tx) => {
+    const ids = await this.db.$transaction(async (tx) => {
       // Asked from the database for every batch, never taken from memory.
       const access = await lockBoardAccess(tx, this.boardId, [...new Set(batch.map(userOf))]);
       for (const edit of batch) {
@@ -417,12 +447,15 @@ export class Room {
         for (const session of started) sessions.push({ boardId: this.boardId, session, userId });
       }
       if (sessions.length > 0) await tx.boardSession.createMany({ data: sessions });
-      if (added.length > 0) {
-        await tx.boardUpdate.createMany({
-          data: added.map(({ update }) => ({ boardId: this.boardId, data: new Uint8Array(update) })),
-        });
-      }
+      if (added.length === 0) return [];
+      return tx.boardUpdate.createManyAndReturn({
+        data: added.map(({ update }) => ({ boardId: this.boardId, data: new Uint8Array(update) })),
+        select: { id: true },
+      });
     }, TRANSACTION);
+    const board = this.#board!;
+    board.tail += ids.length;
+    for (const { id } of ids) if (id > board.lastId) board.lastId = id;
 
     // Committed. Tell the others, then the authors.
     for (const { from, update } of added) {

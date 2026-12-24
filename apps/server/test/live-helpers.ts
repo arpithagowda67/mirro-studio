@@ -48,8 +48,12 @@ export const savedRows = (api: TestApi, boardId: string) => api.db.boardUpdate.c
 /** The board as someone would find it who only has the database. */
 export async function boardInDatabase(api: TestApi, boardId: string) {
   const doc = new Y.Doc();
+  const snapshot = await api.db.boardSnapshot.findFirst({ where: { boardId }, orderBy: { lastUpdateId: "desc" } });
+  // The first 32 bytes of a snapshot are its checksum.
+  if (snapshot) Y.applyUpdate(doc, snapshot.state.subarray(32));
   // In the order they were saved, as the server loads them. PostgreSQL promises no order by itself.
-  for (const { data } of await api.db.boardUpdate.findMany({ where: { boardId }, orderBy: { id: "asc" } })) Y.applyUpdate(doc, data);
+  const where = { boardId, id: { gt: snapshot?.lastUpdateId ?? 0n } };
+  for (const { data } of await api.db.boardUpdate.findMany({ where, orderBy: { id: "asc" } })) Y.applyUpdate(doc, data);
   return readObjects(doc);
 }
 

@@ -193,3 +193,31 @@ it("something new goes above what is on the board, but never above what the serv
   edit({ top: null, next: null });
   expect(topZ(doc)).toBe(7);
 });
+
+it("knows the highest z after any mix of edits, deletions, undos and changes from others, like counting anew", () => {
+  let seed = 7;
+  const roll = (sides: number) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % 65_536 % sides;
+  const people = [openBoard(), openBoard(), openBoard()];
+  const counted = (doc: Y.Doc) => Math.max(0, ...Object.values(readObjects(doc)).map(({ z }) => z));
+  for (let i = 0; i < 1500; i++) {
+    const person = people[roll(3)]!;
+    const ids = Object.keys(person.objects);
+    const some = ids[roll(ids.length || 1)];
+    const kind = roll(8);
+    if (kind < 2) person.edit({ [`o${i}`]: note(`o${i}`, { z: roll(4) ? zAbove(topZ(person.doc)) : roll(60) - 30 }) });
+    else if (kind === 2 && some) person.edit({ [some]: null });
+    else if (kind === 3 && some) person.edit({ [some]: { z: roll(200) - 50 } });
+    else if (kind === 4 && some) person.type(some, `${person.text(some)}x`);
+    else if (kind === 5) person.history.undo();
+    else if (kind === 6) person.history.redo();
+    else sync(person, people[roll(3)]!);
+    expect(topZ(person.doc)).toBe(counted(person.doc));
+  }
+  sync(...people);
+  sync(...people);
+  // The same for everyone, and for someone who starts from the finished document.
+  const newcomer = new Y.Doc();
+  Y.applyUpdate(newcomer, Y.encodeStateAsUpdate(people[0]!.doc));
+  expect(new Set([newcomer, ...people.map(({ doc }) => doc)].map(topZ)).size).toBe(1);
+  expect(topZ(newcomer)).toBe(counted(newcomer));
+});
