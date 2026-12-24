@@ -433,6 +433,62 @@ describe("undoing other edits", () => {
   });
 });
 
+describe("two people change the same field at the same moment", () => {
+  // Whose value wins depends on the session numbers, so try both ways round.
+  const pairs = [[1, 2], [2, 1]] as const;
+  const open = (session: number) => {
+    const browser = openBoard();
+    browser.doc.clientID = session;
+    return browser;
+  };
+
+  it.each(pairs)("undo and redo never leave the field empty (sessions %i and %i)", (first, second) => {
+    const [a, b] = [open(first), open(second)];
+    a.edit({ n: note("n") });
+    sync(a, b);
+    a.edit({ n: { color: "pink", x: 10, y: 10 } });
+    b.edit({ n: { color: "green", x: 20, y: 20 } });
+    sync(a, b);
+    const winner = a.objects.n!;
+    for (const kind of ["undo", "redo", "undo"] as const) {
+      a.history[kind]();
+      sync(a, b);
+      expect(a.objects.n).toMatchObject({ x: expect.any(Number), y: expect.any(Number), color: expect.any(String) });
+      expect(b.objects).toEqual(a.objects);
+      // Ben's choice is still there if it won, and nobody's older one comes back in its place.
+      if (winner.color === "green") expect(a.objects.n).toEqual(winner);
+    }
+  });
+
+  it("also when both undo and redo at once", () => {
+    for (const [first, second] of pairs) {
+      const [a, b] = [open(first), open(second)];
+      a.edit({ n: note("n") });
+      sync(a, b);
+      for (const round of [1, 2, 3]) {
+        a.edit({ n: { color: "pink", x: round, y: round } });
+        b.edit({ n: { color: "green", x: -round, y: -round } });
+        if (round !== 2) sync(a, b);
+      }
+      for (const kind of ["undo", "undo", "redo", "undo", "undo", "redo", "redo"] as const) {
+        a.history[kind]();
+        b.history[kind]();
+        sync(a, b);
+        expect(Object.keys(a.objects)).toEqual(["n"]);
+        expect(b.objects).toEqual(a.objects);
+      }
+    }
+  });
+
+  it("undo still removes a field that didn't exist before", () => {
+    const a = openBoard();
+    a.edit({ n: note("n") });
+    a.edit({ n: { later: 1 } as object });
+    a.history.undo();
+    expect(a.objects.n).toEqual(note("n"));
+  });
+});
+
 /** A repeatable random number generator, so a failing run can be repeated. */
 function random(seed: number) {
   return (max: number) => {
@@ -515,4 +571,50 @@ it.each([1, 101, 201])("100 random sessions on a slow network: deletions win, un
   // The sessions must contain the cases this test is about.
   expect(late.undo).toBeGreaterThan(20);
   expect(late.delete).toBeGreaterThan(20);
+});
+
+it("four people changing, undoing and redoing the same fields: every update leaves every object whole", { timeout: 30_000 }, () => {
+  for (let seed = 1; seed <= 300; seed++) {
+    const pick = random(seed);
+    const people = [1, 2, 3, 4].map((session) => {
+      const browser = openBoard();
+      browser.doc.clientID = session * 1000 + pick(1000);
+      return browser;
+    });
+    // Made by someone else, because undoing the creation may take the notes away.
+    const creator = openBoard();
+    creator.edit({ m: note("m"), n: note("n") });
+    sync(creator, ...people);
+    // The server checks the board after every single update, so nothing may be missing in between.
+    const server = openBoard();
+    Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(people[0]!.doc), "network");
+    // As in the app, everything goes through the server: it passes each update on in the order it came.
+    const links = people.map((person) => slowLink(person, server));
+    const passedOn: Uint8Array[][] = people.map(() => []);
+    server.doc.on("update", (update: Uint8Array) => passedOn.forEach((waiting) => waiting.push(update)));
+    const receive = (who: number, count: number) => {
+      for (const update of passedOn[who]!.splice(0, count)) Y.applyUpdate(people[who]!.doc, update, "network");
+    };
+    const whole = () => {
+      if (Object.keys(server.objects).length !== 2) expect.fail(`seed ${seed}: an object lost a field: ${JSON.stringify(server.doc.toJSON())}`);
+    };
+    for (let step = 0; step < 60; step++) {
+      const who = pick(4);
+      const person = people[who]!;
+      const id = pick(2) ? "m" : "n";
+      const action = pick(9);
+      if (action === 0) person.edit({ [id]: { x: step, y: step } });
+      else if (action === 1) person.edit({ [id]: { color: (["pink", "blue", "green"] as const)[pick(3)]! } });
+      else if (action <= 3) person.history.undo();
+      else if (action === 4) person.history.redo();
+      else if (action <= 6) receive(who, 1 + pick(4));
+      else {
+        links[who]!.deliver(1);
+        whole();
+      }
+    }
+    for (const link of links) while (link.waiting.length > 0) (link.deliver(1), whole());
+    people.forEach((_, who) => receive(who, Infinity));
+    for (const person of people) expect(person.objects, `seed ${seed}`).toEqual(server.objects);
+  }
 });

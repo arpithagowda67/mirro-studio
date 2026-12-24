@@ -9,6 +9,12 @@ beforeAll(async () => {
 afterAll(() => api.stop());
 
 describe("registration and login", () => {
+  it("waits its turn when every database connection is busy", async () => {
+    const busy = Array.from({ length: 10 }, () => api.db.$transaction((tx) => tx.$executeRaw`SELECT pg_sleep(3)`));
+    await api.register();
+    await Promise.all(busy);
+  });
+
   it("registers, then logs in with any email casing", async () => {
     const user = await api.register("Asha");
     const login = await api.call("POST", "/auth/login", undefined, {

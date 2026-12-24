@@ -26,7 +26,7 @@ type Session = string;
 
 export const HIDDEN_BY = "hiddenBy";
 const DELETED_BY = "deletedBy:";
-const isDeletion = (field: string) => field.startsWith(DELETED_BY);
+export const isDeletion = (field: string) => field.startsWith(DELETED_BY);
 /** Whether a field only says if the object is on the board, and isn't part of its content. */
 export const isMark = (field: string) => field === HIDDEN_BY || isDeletion(field);
 

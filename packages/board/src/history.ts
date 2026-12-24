@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { addObject, countEdit, HIDDEN_BY, isMark, isPresent, objectsOf, showObject, writeChanges, writeText } from "./doc.ts";
+import { addObject, countEdit, HIDDEN_BY, isDeletion, isMark, isPresent, objectsOf, showObject, writeChanges, writeText } from "./doc.ts";
 import type { Changes } from "./types.ts";
 
 export interface StepResult {
@@ -19,6 +19,18 @@ interface StepOptions {
 }
 
 /**
+ * Whether removing `item` would leave a field of an object without any value.
+ *
+ * Yjs reverses a change by first putting the older value back and then removing the newer one. But it
+ * doesn't put the older one back if someone else changed the field at the same moment, and removes the
+ * newer one all the same. The object would lose its colour or position, and the server would refuse it.
+ * So the value stays if nothing has taken its place. A field that never had an older value may go,
+ * and so may a deletion mark: removing that is how undo brings an object back.
+ */
+const wouldEmptyField = (item: Y.Item) =>
+  item.parentSub !== null && !isDeletion(item.parentSub) && item.left !== null && item.parent instanceof Y.Map && item.parent._map.get(item.parentSub) === item;
+
+/**
  * Undo and redo for one person's own edits on a board.
  *
  * Y.UndoManager ignores edits made by others and never overwrites a field that someone changed
@@ -35,6 +47,7 @@ export function createHistory(doc: Y.Doc) {
     trackedOrigins: new Set([origin]),
     // Steps are separated by `step`, never by the clock.
     captureTimeout: Infinity,
+    deleteFilter: (item) => !wouldEmptyField(item),
   });
 
   function step(change: () => void, { extend = false }: StepOptions = {}) {

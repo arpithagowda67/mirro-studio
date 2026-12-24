@@ -2,30 +2,93 @@
 
 Deadline: Sun 27 Dec 2026, 11:59 PM IST. Target: submit on the night of 26 Dec.
 
+## Architecture
+
+| Part | What it is |
+|---|---|
+| `apps/web` | The browser app: React, Vite, Tailwind, zustand. The canvas shows the shared document |
+| `apps/server` | The API (Express) and the live connection (WebSocket) in one process |
+| `apps/worker` | A separate process for AI jobs. So far it only answers `/health` |
+| `packages/board` | The shared document (Yjs, pinned to 13.6.33), undo, and the live messages. Used by web and server |
+| `packages/db` | Database schema, migrations and client (Prisma, PostgreSQL) |
+
+How an edit travels: the canvas writes it to the browser's Yjs document → the browser sends it to the board's room on the
+server → the server checks the role and the edit, and saves it, in one transaction → it goes to everyone else, and the
+author gets `saved`. Cursors, selections and drags take a separate path and are never saved.
+
 ## Run it locally (Windows)
 
 `mirro.cmd` runs a command with the project's own Node 24 from `.tools/`; the system Node is not used.
 
     .\mirro npm run db:start     # after each reboot
     .\mirro npm run dev          # web 5173, API 4000, worker 4100
-    .\mirro npm test
-    .\mirro npm run typecheck
+    .\mirro npm run db:stop
 
-On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
-`npm install`, `npm run db:generate`, `npm run db:deploy`, `npm run dev`.
+The first `db:start` after a crash or a hard reboot can take about a minute while PostgreSQL recovers. Let it finish.
+
+On another machine: Node 22.12+ and PostgreSQL. Create a development and a test database, copy `.env.example` to `.env`
+and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, `npm run dev`.
+`db:start` and `db:stop` are only for this computer's own database in `.pgdata/`.
+
+### Environment variables (`.env`, never committed)
+
+| Name | Needed by | Meaning |
+|---|---|---|
+| `DATABASE_URL` | API, worker, migrations | The PostgreSQL database |
+| `TEST_DATABASE_URL` | tests | A separate database. The tests write to it and don't clean up |
+| `JWT_SECRET` | API | Signs sign-in tokens; at least 32 characters. Changing it signs everyone out |
+| `WEB_ORIGIN` | API | Web addresses that may call the API, separated by commas. Default `http://localhost:5173` |
+| `PORT`, `WORKER_PORT` | API, worker | Default 4000 and 4100 |
+| `VITE_API_URL` | web build | The API's address. Empty in development, where Vite passes requests on |
+| `PG_BIN` | `db:start`, `db:stop` | PostgreSQL's program folder, if it isn't `C:/Program Files/PostgreSQL/18/bin` |
+
+### Database migrations
+
+| Migration | Adds |
+|---|---|
+| `20261222000000_init` | All tables, including those that later phases will use |
+| `20261222010000_token_version` | Lets a password change end other sign-ins |
+| `20261223000000_board_sessions` | `BoardSession`: which user each editing session belongs to |
+
+`npm run db:deploy` applies them to `DATABASE_URL`. The test database needs them too:
+
+    $env:DATABASE_URL = "<the value of TEST_DATABASE_URL>"; .\mirro npm run db:deploy; Remove-Item Env:DATABASE_URL
+
+Phase 4 uses `BoardUpdate` (every saved edit) and `BoardSession`. The tables for snapshots, versions, comments, mentions,
+notifications and AI exist but are still unused.
+
+### Tests and checks
+
+    .\mirro npm test                                   # everything; needs the test database
+    .\mirro npm test -w @mirro/board                   # shared document and undo; no database
+    .\mirro npm test -w @mirro/server                  # API and live server
+    .\mirro npm test -w @mirro/web                     # canvas; its live tests start a real server
+    .\mirro npm test -w @mirro/web -- six-users        # six people on one board
+    .\mirro npm run typecheck                          # all five packages
+    .\mirro npm run build                              # the web app, into apps/web/dist
 
 ## Phases
 
 - [x] 1. Foundation: monorepo, database schema and first migration, API/worker/web shells, health checks
 - [x] 2. Auth, workspaces, boards, roles, share links
 - [x] 3. Canvas
-- [ ] 4. Realtime collaboration (in progress: people edit boards together live and see each other's cursors, selections and drags, and can import old browser copies)
-- [ ] 5. Persistence, offline, version history, permanent removal of deleted objects
+- [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
+- [ ] 5. Snapshots, offline storage, version history, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
 - [ ] 7. AI facilitator
 - [ ] 8. Evaluation API, wider tests, 2,000-object performance
 - [ ] 9. Docs, final regression, walkthrough practice
 - [ ] 10. Deployment
+
+### Phase 4 and phase 5: what works and what doesn't yet
+
+| Works now (phase 4) | Planned (phase 5, not started) |
+|---|---|
+| Every edit is saved in PostgreSQL before it counts as saved | Snapshots, so that a board's saved edits don't grow without end |
+| Editing goes on during a lost connection while the tab stays open | Unsent edits that survive closing the tab |
+| Deleted objects disappear for everyone and stay away | Removing their content from the database for good |
+| Undo and redo of your own edits until you reload | Version history: seeing and restoring earlier states of a board |
+| A refused edit is explained and its text can be copied | Dropping only the refused edit and keeping the others |
 
 ## Verified on 22 Dec
 
@@ -51,19 +114,30 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
   at 100% zoom, but only about 11 fps when zoomed out so that all of them show. Phase 8 must improve both.
 - 200 undo steps on a 2,000-object board use about 0.1 MB (20 MB before the fixes).
 
-## Verified on 24 Dec, phase 4 so far (server, shared document, web canvas, presence and import)
+## Verified on 24 Dec, phase 4
 
-- 185 server tests, 114 web tests and 71 board tests pass. The live tests use the real server and database, with
-  two and six simulated people, dropped connections, role changes, refused edits, and undo and delete at the same time,
-  cursors, selections and drags, and imports that fail, repeat or run at the same time.
+- 186 server tests, 123 web tests and 76 board tests pass. The live tests use the real server and database.
+- **Six people on one board** (`apps/web/test/six-users.test.ts`): random edits, undo, redo, drags, deletions and lost connections
+  at the same time; a deletion against five delayed edits; attempts to act for someone else; cursors, selections and drags;
+  roles changed in the middle of the work; a server restart; six imports at once. After each, everyone, a newcomer and the
+  database have the same board. The random test was also run with 12 more starting numbers.
+- **Imports:** repeated, simultaneous, interrupted, invalid and with the database failing. Shared objects stay untouched.
 - Type checks pass in all five packages; web production build succeeds.
-- Browser checks in headless Edge pass for the canvas, live editing, presence and imports, including six windows on one board.
-  The scripts are not in the repo.
-- 2,000 objects appear in 1.1 to 2.1 s in the production build (2.7 to 4.6 s in development). Panning runs at about
-  61 fps at 100% zoom, but only about 7 fps with all of them on screen. Phase 8 must improve this.
-- Another person's drag on a 2,000-object board leaves the speed at 100% zoom unchanged (57 to 58 fps). A drag message
-  took about 30 ms from browser to browser on one computer, and at most 0.2 s.
-- Not tested: real phones (including the on-screen keyboard), Firefox and Safari.
+- 45 browser checks in headless Edge pass, run one after another: 20 canvas, 11 live editing, 6 presence, 8 import. Two of them use
+  six windows. The scripts are not in the repo.
+- Measured earlier in phase 4, not repeated at the end: 2,000 objects appear in 1.1 to 2.1 s in the production build (2.7 to
+  4.6 s in development). Panning runs at about 61 fps at 100% zoom, but only about 7 fps with all of them on screen.
+  Phase 8 must improve this. Another person's drag on such a board leaves the speed at 100% zoom unchanged (57 to 58 fps).
+  A drag message took about 30 ms from browser to browser on one computer, and at most 0.2 s.
+- Not tested: real phones (including the on-screen keyboard), Firefox and Safari, and six people on six computers.
+
+Found and fixed by this final round:
+
+- **Undo could leave an object without its colour or position** when two people had changed the same field at the same moment.
+  The server then refused the edit, and that person's unsaved work was dropped. Undo now keeps the value if the older one
+  can't be put back.
+- **Signing up could fail with an error on a very busy server,** because it waited only 2 seconds for a free database
+  connection. It now waits up to 10.
 
 ## Canvas (`apps/web/src/canvas`)
 
@@ -161,7 +235,29 @@ On another machine: Node 22.12+, PostgreSQL, copy `.env.example` to `.env`, then
 
 ## Live connection (`/api/live`, `apps/server/src/live`)
 
-The messages and close codes are defined in `packages/board/src/protocol.ts`.
+The messages and close codes are defined in `packages/board/src/protocol.ts`. Text messages are JSON; every binary message
+is one Yjs update.
+
+| Message | From | Meaning |
+|---|---|---|
+| `join` | browser | Token, board ID and a summary of what the browser already has. Must come first, within 10 seconds |
+| `joined` | server | Your role and what the server has. What you are missing follows |
+| binary | both | An edit |
+| `saved` | server | The first `count` edits sent on this connection are in the database |
+| `role` | server | Your role has changed |
+| `presence` | browser | Your cursor, selection and drag; only what changed |
+| `people` | server | The same of the others |
+
+| Close code | Why | What the browser does |
+|---|---|---|
+| 1012, 1013 | Restart, or a problem such as a database error | Reconnects and sends unconfirmed edits again |
+| 4400, 1009 | The message made no sense, or was too large | Drops its unsaved edits, explains, loads the saved board |
+| 4403 | An edit by someone who may only read | The same |
+| 4409 | It would erase shared content, or builds on something the server doesn't have | The same |
+| 4410 | It acts in another person's name | The same |
+| 4422 | It would leave an object that makes no sense | The same |
+| 4401 | Not signed in any more, or `join` came too late | Tries once more, then stops and asks to sign in |
+| 4404 | No access to the board, or it was deleted | Stops and says so |
 
 - `gateway.ts` accepts WebSockets, checks the token and finds the board's room. `room.ts` holds one open board.
 - **Save first, then share.** Each batch of edits is checked and committed in one transaction. Only then is it sent
@@ -181,14 +277,30 @@ The messages and close codes are defined in `packages/board/src/protocol.ts`.
 - **Objects are checked before saving** (`4422`): known types need sensible numbers, a known colour and text of at most
   50,000 characters. Types this version doesn't know are accepted up to 200,000 characters.
 - Editors can still change or delete any object, or copy its text into a new one. That is what the role allows.
-- **Run one API server only.** Rooms are in memory, so people on different servers wouldn't see each other's edits
-  until they reconnect. Nothing would be lost. More servers need a message channel between them.
+- **Run one API server only, and stop the old one completely before starting a new one** (no rolling restarts). A room
+  is in memory and never hears of edits made through another server. With two running, people would see different
+  boards, and an edit that builds on something the other server saved would be refused (`4409`) and dropped from that
+  tab. What is already saved is never damaged. More servers need a message channel between them.
 - The log in `BoardUpdate` grows with every edit until phase 5 adds snapshots.
+
+## Roles
+
+| | Viewer | Commenter | Editor | Owner |
+|---|---|---|---|---|
+| Open the board, follow live, show a cursor and selection | yes | yes | yes | yes |
+| Add, change, move and delete objects; undo; import an old copy; rename the board | | | yes | yes |
+| Manage members and share links, delete the board | | | | yes |
+
+- A commenter can do the same as a viewer until comments arrive in phase 6.
+- The role on a board is: workspace owner first, then the role on the board, then the role in the workspace.
+- The app hides what a role can't do, but the server decides, for every request and every edit.
+- Lowering a role or removing someone takes effect on open boards before the request is answered.
 
 ## API (all under `/api`; all but register, login and health need `Authorization: Bearer <token>`)
 
 | Endpoint | Who |
 |---|---|
+| GET `/health` | anyone |
 | POST `/auth/register`, `/auth/login` | anyone, rate limited |
 | GET, PATCH `/me`; POST `/me/password` | yourself |
 | GET, POST `/workspaces` | any user |
@@ -229,22 +341,23 @@ The messages and close codes are defined in `packages/board/src/protocol.ts`.
 - AI jobs live in Postgres; the API will wake the worker instead of the worker polling.
 - AI edits store their inverse in `AiOperation`, because each browser's `Y.UndoManager` only tracks that browser's own edits.
 - Roles are read from the database on every request and never stored in the token.
-- Board role: workspace owner first, then the role on the board, then the workspace role (`apps/server/src/access.ts`).
+- Roles are worked out in `apps/server/src/access.ts`.
 - Outsiders get 404, members without enough rights get 403.
 - The token is kept in `localStorage` and sent as a Bearer header, because the contest API needs Bearer tokens.
   The trade-off is that a script injected into the page could read it.
 
 - Canvas objects are plain data with the contest API's type names (`sticky`, `rect`, `ellipse`, `text`, `connector`).
 - A change names only the fields it sets, so edits to different fields of one object combine.
-  If two tabs change the same field, the later save wins. Undo reverses only this tab's own fields.
-  Phase 4 replaces undo and cancel with `Y.UndoManager`.
-- Each save records the revision it was built on. If two tabs save at the same moment, the one whose work
-  was replaced notices and saves it again.
+  If two people change the same field at once, Yjs picks one of the two values, the same for everybody.
+- Undo is `Y.UndoManager` with our own rules around it (`packages/board/src/history.ts`).
+- An undo never leaves a field empty. If someone else changed the field at the same moment and the older value can't
+  be put back, the current value stays.
 - Old local boards (phase 3) are stored per user and board. Signing out keeps them, because they are the only copy.
   The app never shows them to another user, but someone with access to the same browser profile could read them.
-- Damaged data is never overwritten without a choice by the user, and the original is kept beside the new copy.
+- A damaged old copy is never changed; the user can download it.
 
 ## Before deployment
 
+- Choose a host that keeps one API process running, allows WebSockets, and doesn't run the old and new version side by side.
 - Set Express `trust proxy` for the chosen host, or the login rate limit will treat all visitors as one.
 - Set a new `JWT_SECRET`, `WEB_ORIGIN` and `VITE_API_URL`; make the web host serve `index.html` for every route.
