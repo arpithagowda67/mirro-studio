@@ -1,5 +1,5 @@
 import { applyChanges, reuseObjects } from "./changes.ts";
-import { COLORS, OBJECT_TYPES, type CanvasObject, type Changes, type Objects } from "./types.ts";
+import { COLORS, OLD_COPY_TYPES, type CanvasObject, type Changes, type Objects } from "./types.ts";
 
 // Before boards were shared, each browser kept its own copy, for one user and one board. The app only
 // reads such copies now (see oldCopy.ts).
@@ -24,7 +24,7 @@ export type SaveStatus = "saved" | "full" | "damaged";
 
 const EMPTY: ReadResult = { status: "ok", entries: {}, rev: null, base: null };
 
-const isKnownType = (type: unknown) => (OBJECT_TYPES as readonly unknown[]).includes(type);
+const isKnownType = (type: unknown) => (OLD_COPY_TYPES as readonly unknown[]).includes(type);
 
 /** True for a valid object, or for one of a newer type that can't be checked here. */
 function isReadable(value: unknown): value is CanvasObject {

@@ -260,11 +260,11 @@ describe("updates that would damage the board", () => {
 
   it("accepts object types and fields it doesn't know", async () => {
     const { asha, boardId } = await start();
-    asha.send(change(asha, (doc) => importObjects(doc, [{ id: "f", type: "frame", title: "Later" } as { id: string }, { ...note("k"), locked: true } as never])));
+    asha.send(change(asha, (doc) => importObjects(doc, [{ id: "f", type: "hologram", title: "Later" } as { id: string }, { ...note("k"), locked: true } as never])));
     await asha.allSaved();
     const doc = new Y.Doc();
     for (const { data } of await api.db.boardUpdate.findMany({ where: { boardId } })) Y.applyUpdate(doc, data);
-    expect(objectsIn(doc).get("f")!.toJSON()).toMatchObject({ type: "frame", title: "Later" });
+    expect(objectsIn(doc).get("f")!.toJSON()).toMatchObject({ type: "hologram", title: "Later" });
     expect(objectsIn(doc).get("k")!.get("locked")).toBe(true);
   });
 

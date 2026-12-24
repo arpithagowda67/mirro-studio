@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Logger } from "pino";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
+import type * as Y from "yjs";
 import { z } from "zod";
 import {
   CLOSE, COLORS, fromBase64, OBJECT_TYPES, PRESENCE_LIMITS,
@@ -10,7 +11,7 @@ import {
 import type { PrismaClient } from "@mirro/db";
 import { expiryOf, type TokenService } from "../auth/tokens.ts";
 import { HttpError } from "../errors.ts";
-import { Room, type Connection, type Importer, type ImportResult } from "./room.ts";
+import { Room, RoomFailed, type Connection, type ImportResult, type Requester } from "./room.ts";
 
 export const LIVE_PATH = "/api/live";
 const MAX_MESSAGE = 5 * 1024 * 1024;
@@ -66,7 +67,15 @@ export interface AccessChange {
 export type AccessChanged = (change: AccessChange) => Promise<void>;
 
 /** Adds a browser's old copy to a shared board: all of it, or nothing if this fails. */
-export type ImportBoard = (boardId: string, by: Importer, objects: CanvasObject[]) => Promise<ImportResult>;
+export type ImportBoard = (boardId: string, by: Requester, objects: CanvasObject[]) => Promise<ImportResult>;
+
+/** Reads and edits boards for API requests, through the same rooms as live connections. */
+export interface BoardAccess {
+  /** Fails like an edit if `by` may not see the board when it is their turn. */
+  read<T>(boardId: string, by: Requester, show: (doc: Y.Doc) => T): Promise<T>;
+  /** Resolves once the edit is saved. See `ApiEdit` for what `make` has to be like. */
+  edit<T>(boardId: string, by: Requester, make: (doc: Y.Doc) => T): Promise<T>;
+}
 
 /** The live connections of this server: who is connected to which board. */
 export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000 }: LiveDeps) {
@@ -178,6 +187,26 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
     return roomOf(boardId).import(by, objects);
   };
 
+  /**
+   * Tries once more if the database failed, in a fresh room that loads what was really saved. Safe
+   * for edits because they are written so that a second run finds what the first one did.
+   */
+  async function useRoom<T>(boardId: string, use: (room: Room) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      if (closing) throw new HttpError(503, "The server is restarting. Please try again.");
+      try {
+        return await use(roomOf(boardId));
+      } catch (error) {
+        if (!(error instanceof RoomFailed)) throw error;
+        if (attempt === 2) throw new HttpError(503, "The server couldn't reach the database. Please try again.");
+      }
+    }
+  }
+  const boards: BoardAccess = {
+    read: (boardId, by, show) => useRoom(boardId, (room) => room.read(by, show)),
+    edit: (boardId, by, make) => useRoom(boardId, (room) => room.edit(by, make)),
+  };
+
   function upgrade(req: IncomingMessage, stream: Duplex, head: Buffer) {
     const refuse = (status: string) => stream.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     stream.on("error", () => stream.destroy());
@@ -192,6 +221,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   return {
     accessChanged,
     importBoard,
+    boards,
     attach: (server: Server) => void server.on("upgrade", upgrade),
     /** Saves every update that has arrived and disconnects everyone. */
     async close() {

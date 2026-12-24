@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { byStackingOrder, importObjects, readObjects, writeChanges, writeText } from "../src/index.ts";
+import { byStackingOrder, importObjects, isAcceptable, LIMITS, readObjects, topZ, writeChanges, writeText, zAbove } from "../src/index.ts";
 import { note, openBoard, sync } from "./helpers.ts";
 
 describe("two people editing at once", () => {
@@ -179,4 +179,17 @@ describe("importing a browser's old local copy", () => {
     expect(a.objects).toEqual({ a: local[0], b: local[1] });
     expect(b.objects).toEqual(a.objects);
   });
+});
+
+it("something new goes above what is on the board, but never above what the server stores", () => {
+  const { doc, edit } = openBoard();
+  expect(zAbove(topZ(doc))).toBe(1);
+  edit({ a: note("a", { z: 7 }), b: note("b", { z: -3 }) });
+  expect([zAbove(topZ(doc)), zAbove(topZ(doc), 3)]).toEqual([8, 10]);
+  edit({ top: note("top", { z: LIMITS.coordinate }) });
+  edit({ next: note("next", { z: zAbove(topZ(doc)) }) });
+  expect(readObjects(doc).next!.z).toBe(LIMITS.coordinate);
+  expect(isAcceptable(doc, "next")).toBe(true);
+  edit({ top: null, next: null });
+  expect(topZ(doc)).toBe(7);
 });

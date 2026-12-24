@@ -13,6 +13,7 @@ const looks: Record<Exclude<CanvasObject["type"], "connector">, string> = {
   text: "items-start px-1 text-xl leading-snug",
   rect: "items-center rounded-lg border-2 px-3 text-center text-base leading-snug",
   ellipse: "items-center rounded-[50%] border-2 text-center text-base leading-snug",
+  frame: "items-start rounded-lg border-2 px-3 text-base leading-snug font-medium",
 };
 
 /** Draws one object. Memoized: during a drag, only the objects that changed render again. */
@@ -20,6 +21,7 @@ export const ObjectView = memo(function ObjectView({ object, editing }: { object
   if (object.type === "connector") return <Connector object={object} />;
   const { fill, ink } = PALETTE[object.color];
   const isText = object.type === "text";
+  if (object.type === "frame") return <Frame object={object} editing={editing} />;
   return (
     <div
       data-object-id={object.id}
@@ -47,6 +49,36 @@ export const ObjectView = memo(function ObjectView({ object, editing }: { object
     </div>
   );
 });
+
+/**
+ * Its inside lets clicks through to the canvas, so notes in it can be box-selected. The title along
+ * the top and the border take hold of the frame.
+ */
+function Frame({ object, editing }: { object: CanvasObject; editing: boolean }) {
+  const { ink } = PALETTE[object.color];
+  return (
+    <div
+      data-object-id={object.id}
+      data-type="frame"
+      style={{ left: object.x, top: object.y, width: object.w, height: object.h, borderColor: ink, color: ink }}
+      className={`pointer-events-none absolute flex bg-white/70 ${looks.frame}`}
+    >
+      <svg aria-hidden className="absolute -inset-0.5 size-[calc(100%+4px)] overflow-visible">
+        {/* Wider than the line, so it is easy to grab. */}
+        <rect width="100%" height="100%" fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke" }} />
+      </svg>
+      <div className="pointer-events-auto relative -mx-3 min-w-0 grow px-3" style={{ paddingBlock: TEXT_PADDING.frame / 2 - 2 }}>
+        {editing ? (
+          <TextEditor object={object} />
+        ) : (
+          <div data-text className="w-full min-w-0 break-words whitespace-pre-wrap">
+            {object.text || <span className="opacity-60">Frame</span>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function TextEditor({ object }: { object: CanvasObject }) {
   const store = useCanvasStore();
@@ -100,7 +132,11 @@ function TextEditor({ object }: { object: CanvasObject }) {
       }}
       onBlur={() => store.getState().finishEdit()}
       onKeyDown={(event) => {
-        if (event.key === "Escape") event.currentTarget.blur();
+        // A title is one line, so Enter finishes it.
+        const isDone = event.key === "Escape" || (event.key === "Enter" && object.type === "frame" && !event.nativeEvent.isComposing);
+        if (!isDone) return;
+        event.preventDefault();
+        event.currentTarget.blur();
       }}
       className="block w-full min-w-0 cursor-text resize-none overflow-hidden bg-transparent break-words select-text placeholder:text-navy/40 outline-none"
       style={{ textAlign: "inherit" }}

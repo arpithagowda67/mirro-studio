@@ -1,5 +1,6 @@
 import {
   Circle,
+  Frame,
   Hand,
   MousePointer2,
   MoveUpRight,
@@ -21,6 +22,7 @@ const tools: { tool: Tool; label: string; shortcut: string; icon: LucideIcon }[]
   { tool: "rect", label: "Rectangle", shortcut: "R", icon: Square },
   { tool: "ellipse", label: "Circle", shortcut: "O", icon: Circle },
   { tool: "connector", label: "Arrow", shortcut: "A", icon: MoveUpRight },
+  { tool: "frame", label: "Frame", shortcut: "F", icon: Frame },
 ];
 
 interface ToolButtonProps {

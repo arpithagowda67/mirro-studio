@@ -1,4 +1,4 @@
-import type { Box, CanvasObject, Handle, ObjectType, Point, Viewport } from "./types.ts";
+import type { Box, CanvasObject, Handle, Objects, ObjectType, Point, Viewport } from "./types.ts";
 
 // Pure maths for the canvas: no React, no DOM and no state.
 
@@ -14,6 +14,7 @@ export const DEFAULT_SIZE: Record<ObjectType, { w: number; h: number }> = {
   rect: { w: 180, h: 120 },
   ellipse: { w: 160, h: 160 },
   connector: { w: 180, h: 0 },
+  frame: { w: 480, h: 320 },
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -46,6 +47,19 @@ export const boundsOf = (o: Box): Box => boxFromPoints(o, { x: o.x + o.w, y: o.y
 
 export const overlaps = (a: Box, b: Box) =>
   a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+
+/** Whether `inner` lies completely inside `outer`. Touching the edge from the inside counts. */
+export const contains = (outer: Box, inner: Box) =>
+  inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+
+/** These objects and everything completely inside the frames among them: what moves when they are moved. */
+export function withContents(moved: CanvasObject[], objects: Objects): CanvasObject[] {
+  const frames = moved.filter((o) => o.type === "frame").map(boundsOf);
+  if (frames.length === 0) return moved;
+  const ids = new Set(moved.map((o) => o.id));
+  const inside = Object.values(objects).filter((o) => !ids.has(o.id) && frames.some((frame) => contains(frame, boundsOf(o))));
+  return [...moved, ...inside];
+}
 
 /** The smallest box around all objects, or null when there are none. */
 export function boundsOfAll(objects: Box[]): Box | null {
@@ -105,7 +119,9 @@ export const drawnBox = (type: ObjectType, a: Point, b: Point): Box =>
 export function usableBox(type: ObjectType, { x, y, w, h }: Box): Box | null {
   if (type === "connector") return Math.hypot(w, h) < MIN_DRAWN ? null : { x, y, w, h };
   if (w < MIN_DRAWN && h < MIN_DRAWN) return null;
-  return { x, y, w: Math.max(w, MIN_DRAWN), h: Math.max(h, MIN_DRAWN) };
+  // A frame needs room for its title.
+  const least = type === "frame" ? MIN_SIZE : MIN_DRAWN;
+  return { x, y, w: Math.max(w, least), h: Math.max(h, least) };
 }
 
 /** Sets the height needed for the text after a resize, keeping the edge opposite the handle in place. */

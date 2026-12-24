@@ -7,6 +7,7 @@ export const TEXT_PADDING: Record<CanvasObject["type"], number> = {
   rect: 24,
   ellipse: 0,
   connector: 0,
+  frame: 16,
 };
 
 /** The largest box inside an ellipse is about 71% as wide and as high. */

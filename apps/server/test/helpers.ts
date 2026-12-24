@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import { setDefaultAutoSelectFamilyAttemptTimeout, type AddressInfo } from "node:net";
 import { pino } from "pino";
 import { createDb } from "@mirro/db";
 import { loadConfig } from "../src/config.ts";
@@ -11,9 +11,16 @@ if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required to run the test
 export const testUrl: string = databaseUrl;
 export const testSecret = "test-secret-that-is-at-least-32-characters";
 
+// Node gives up on "localhost" over IPv6 after 250 ms, which hundreds of new connections at once can
+// exceed on a busy computer. The request then fails before it reaches the server.
+setDefaultAutoSelectFamilyAttemptTimeout(5_000);
+
+/** Settings for the server under test. The contest's test endpoints are off, as they are by default. */
+export type TestEnv = { ENABLE_EVAL_API?: string; EVAL_RATE_LIMIT?: string; TRUST_PROXY?: string };
+
 /** Starts the real app on a free port against the test database. */
-export async function startApi(url = testUrl, authRateLimit = 10_000, live?: LiveOptions) {
-  const config = loadConfig({ DATABASE_URL: url, JWT_SECRET: testSecret, WEB_ORIGIN: "http://web.test" });
+export async function startApi(url = testUrl, authRateLimit = 10_000, live?: LiveOptions, env: TestEnv = {}) {
+  const config = loadConfig({ DATABASE_URL: url, JWT_SECRET: testSecret, WEB_ORIGIN: "http://web.test", ...env });
   const db = createDb(url);
   const api = createApi({ config, db, log: pino({ level: "silent" }), authRateLimit, live });
   await new Promise<void>((resolve) => api.server.listen(0, resolve));

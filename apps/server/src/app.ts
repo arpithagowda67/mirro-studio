@@ -6,12 +6,13 @@ import type { PrismaClient } from "@mirro/db";
 import { requireAuth } from "./auth/middleware.ts";
 import { authRoutes } from "./auth/routes.ts";
 import type { TokenService } from "./auth/tokens.ts";
+import { evalObjectRoutes, evalSessionRoute } from "./boards/evaluation.ts";
 import { importRoutes, isImportPath } from "./boards/import.ts";
 import { boardRoutes } from "./boards/routes.ts";
 import { sharingRoutes } from "./boards/sharing.ts";
 import type { Config } from "./config.ts";
 import { errorHandler, notFound } from "./errors.ts";
-import type { AccessChanged, ImportBoard } from "./live/gateway.ts";
+import type { AccessChanged, BoardAccess, ImportBoard } from "./live/gateway.ts";
 import { workspaceRoutes } from "./workspaces/routes.ts";
 
 export interface AppDeps {
@@ -21,11 +22,14 @@ export interface AppDeps {
   tokens: TokenService;
   accessChanged: AccessChanged;
   importBoard: ImportBoard;
+  boards: BoardAccess;
   authRateLimit?: number;
 }
 
-export function createApp({ config, db, log, tokens, accessChanged, importBoard, authRateLimit = 30 }: AppDeps) {
+export function createApp({ config, db, log, tokens, accessChanged, importBoard, boards, authRateLimit = 30 }: AppDeps) {
   const app = express();
+  // Decides which address the rate limits see. Always a number: `true` would believe any visitor.
+  app.set("trust proxy", config.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: config.WEB_ORIGIN }));
   const readJson = express.json({ limit: "1mb" });
@@ -42,12 +46,14 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   });
 
   app.use("/api", authRoutes({ db, tokens, accessChanged, authRateLimit }));
+  if (config.ENABLE_EVAL_API) app.use("/api", evalSessionRoute(db, tokens, config.EVAL_RATE_LIMIT));
   // Everything below needs a signed-in user.
   app.use("/api", requireAuth(tokens));
   app.use("/api", workspaceRoutes(db, accessChanged));
   app.use("/api", boardRoutes(db, accessChanged));
   app.use("/api", sharingRoutes(db, accessChanged));
   app.use("/api", importRoutes(db, importBoard));
+  if (config.ENABLE_EVAL_API) app.use("/api", evalObjectRoutes(db, boards));
 
   app.use(notFound);
   app.use(errorHandler(log));

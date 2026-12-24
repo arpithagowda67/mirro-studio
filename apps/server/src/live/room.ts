@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import * as Y from "yjs";
 import type { Logger } from "pino";
 import {
@@ -5,7 +6,7 @@ import {
   type CanvasObject, type CloseCode, type Presence, type Review, type ServerMessage,
 } from "@mirro/board";
 import type { PrismaClient, Role } from "@mirro/db";
-import { hasRole, liveDenial, loadBoardAccess, lockBoardAccess, type LiveUser } from "../access.ts";
+import { hasRole, liveDenial, loadBoardAccess, lockBoardAccess, type LiveAccess, type LiveUser } from "../access.ts";
 import { HttpError } from "../errors.ts";
 import { PresenceBoard, type Participant } from "./presence.ts";
 
@@ -18,8 +19,8 @@ export interface Connection extends LiveUser, Participant {
   handled(update: Uint8Array): void;
 }
 
-/** Who asks for an import. Their sign-in was checked by the route. */
-export type Importer = Pick<LiveUser, "userId" | "tokenVersion">;
+/** Who asks for something through the API. Their sign-in was checked by the route. */
+export type Requester = Pick<LiveUser, "userId" | "tokenVersion"> & Partial<Pick<LiveUser, "expiresAt">>;
 
 export interface ImportResult {
   /** How many objects are new on the board. */
@@ -28,10 +29,31 @@ export interface ImportResult {
   known: number;
 }
 
+/** An update from a browser. */
 interface Incoming {
   from: Connection;
   update: Uint8Array;
 }
+
+/** An edit asked for through the API. */
+interface ApiEdit {
+  by: Requester;
+  /**
+   * Makes the edit and returns the answer. It may run again after a failure, and the document may
+   * then already have the edit, so a second run must do no harm. To refuse, it throws an HttpError
+   * before changing anything.
+   */
+  make(doc: Y.Doc): unknown;
+  resolve(answer: unknown): void;
+  reject(error: unknown): void;
+}
+
+type Edit = Incoming | ApiEdit;
+const isApiEdit = (edit: Edit): edit is ApiEdit => "make" in edit;
+const userOf = (edit: Edit) => (isApiEdit(edit) ? edit.by.userId : edit.from.userId);
+
+/** The board could not be loaded or saved. It is unclear whether an edit was saved. */
+export class RoomFailed extends Error {}
 
 /** The document as the database has it. */
 interface Loaded {
@@ -50,10 +72,12 @@ interface Member {
 
 /** In milliseconds: how long to wait for a database connection, and how long saving may take. */
 const TRANSACTION = { maxWait: 5_000, timeout: 10_000 };
+/** How long a board stays loaded after an API request, so that the next one doesn't have to load it again. */
+const KEEP_MS = 30_000;
 
 class RejectedUpdate extends Error {
   constructor(
-    readonly from: Connection,
+    readonly edit: Edit,
     readonly code: CloseCode,
   ) {
     super("Update rejected");
@@ -73,7 +97,11 @@ export class Room {
   readonly #presence = new PresenceBoard<Connection>();
   /** Connections that sent something unacceptable. The rest of what they sent is ignored. */
   readonly #rejected = new WeakSet<Connection>();
-  #waiting: Incoming[] = [];
+  #waiting: Edit[] = [];
+  /** The session under which each person's API edits are recorded. Never the same as one of their tabs. */
+  readonly #apiSessions = new Map<string, number>();
+  #keepUntil = 0;
+  #keepTimer: ReturnType<typeof setTimeout> | undefined;
   #lastTask: Promise<void> = Promise.resolve();
   #tasks = 0;
   #failed = false;
@@ -117,15 +145,52 @@ export class Room {
 
   /** Takes in an update. Those that arrive while others are being saved are saved together. */
   receive(from: Connection, update: Uint8Array): void {
-    this.#waiting.push({ from, update });
+    this.#enqueue({ from, update });
+  }
+
+  /**
+   * Makes an edit for someone who isn't connected. It waits in the same queue as the updates from
+   * browsers and goes through the same checks. Resolves once it is saved and on its way to everyone here.
+   */
+  edit<T>(by: Requester, make: (doc: Y.Doc) => T): Promise<T> {
+    this.#keep();
+    return new Promise<T>((resolve, reject) => {
+      if (this.#failed) return reject(new RoomFailed());
+      this.#enqueue({ by, make, resolve: resolve as (answer: unknown) => void, reject });
+    });
+  }
+
+  /** Reads the board as it is in the database, if the reader may still see it once it is their turn. */
+  async read<T>(by: Requester, show: (doc: Y.Doc) => T): Promise<T> {
+    this.#keep();
+    let answer: { value: T } | undefined;
+    let refusal: HttpError | null = null;
+    await this.#run(async () => {
+      const { doc } = (this.#board ??= await this.#load());
+      // Last, so that nothing slow comes between this check and reading.
+      const access = await loadBoardAccess(this.db, this.boardId, [by.userId]);
+      refusal = refusalFor(by, access.get(by.userId), "VIEWER");
+      if (!refusal) answer = { value: show(doc) };
+    });
+    if (refusal) throw refusal;
+    if (!answer) throw new RoomFailed();
+    return answer.value;
+  }
+
+  #enqueue(edit: Edit) {
+    this.#waiting.push(edit);
     if (this.#waiting.length === 1) void this.#run(() => this.#saveWaiting());
+  }
+
+  #keep() {
+    this.#keepUntil = Date.now() + KEEP_MS;
   }
 
   /**
    * Adds a browser's old copy. Resolves only after it is saved. Repeating it is harmless, which also
    * helps when a failure leaves it unclear whether it was saved.
    */
-  async import(by: Importer, objects: CanvasObject[]): Promise<ImportResult> {
+  async import(by: Requester, objects: CanvasObject[]): Promise<ImportResult> {
     let result: ImportResult | undefined;
     let refusal: HttpError | undefined;
     await this.#run(async () => {
@@ -173,6 +238,7 @@ export class Room {
   async close(code: CloseCode): Promise<void> {
     await this.#run(async () => {
       for (const connection of [...this.#present.keys()]) this.#remove(connection, code);
+      this.#keepUntil = 0;
     });
   }
 
@@ -193,7 +259,12 @@ export class Room {
   }
 
   #checkDone() {
-    if (this.#tasks === 0 && this.#present.size === 0 && !this.#failed) this.onDone();
+    clearTimeout(this.#keepTimer);
+    if (this.#tasks > 0 || this.#present.size > 0 || this.#failed) return;
+    const wait = this.#keepUntil - Date.now();
+    if (wait <= 0) return this.onDone();
+    this.#keepTimer = setTimeout(() => this.#checkDone(), wait);
+    this.#keepTimer.unref();
   }
 
   /**
@@ -202,8 +273,10 @@ export class Room {
    */
   #fail(error: unknown) {
     this.#failed = true;
+    const waiting = this.#waiting;
     this.#waiting = [];
     this.onDone(error);
+    for (const edit of waiting) if (isApiEdit(edit)) edit.reject(new RoomFailed());
     for (const connection of [...this.#present.keys()]) this.#remove(connection, CLOSE.tryAgain);
   }
 
@@ -237,22 +310,32 @@ export class Room {
     let batch = this.#waiting;
     this.#waiting = [];
     const handled = batch;
-    while (batch.length > 0) {
-      batch = batch.filter(({ from }) => !this.#rejected.has(from));
-      if (batch.length === 0) break;
-      try {
-        await this.#save(batch);
-        break;
-      } catch (error) {
-        if (!(error instanceof RejectedUpdate)) throw error;
-        // The document may hold part of the rejected update, so load it again and save the others.
-        this.#board = await this.#load();
-        const { userId } = error.from;
-        this.log.warn({ boardId: this.boardId, userId, code: error.code }, "Refused an unacceptable board update");
-        this.#reject(error.from, error.code);
+    try {
+      this.#board ??= await this.#load();
+      while (batch.length > 0) {
+        batch = batch.filter((edit) => isApiEdit(edit) || !this.#rejected.has(edit.from));
+        if (batch.length === 0) break;
+        try {
+          await this.#save(batch);
+          break;
+        } catch (error) {
+          if (!(error instanceof RejectedUpdate)) throw error;
+          // The document may hold part of the rejected update, so load it again and save the others.
+          this.#board = await this.#load();
+          const { edit, code } = error;
+          this.log.warn({ boardId: this.boardId, userId: userOf(edit), code }, "Refused an unacceptable board update");
+          if (isApiEdit(edit)) {
+            batch = batch.filter((other) => other !== edit);
+            edit.reject(new HttpError(400, "The board can't store this change"));
+          } else this.#reject(edit.from, code);
+        }
       }
+    } catch (error) {
+      // #fail tells them, once a fresh room can take their place.
+      this.#waiting.unshift(...batch.filter(isApiEdit));
+      throw error;
     }
-    for (const { from, update } of handled) from.handled(update);
+    for (const edit of handled) if (!isApiEdit(edit)) edit.from.handled(edit.update);
   }
 
   #reject(connection: Connection, code: CloseCode) {
@@ -263,16 +346,14 @@ export class Room {
   /**
    * Works on a fresh copy of the document, so a failure leaves the one everybody uses untouched.
    */
-  async #import(by: Importer, objects: CanvasObject[]): Promise<ImportResult> {
+  async #import(by: Requester, objects: CanvasObject[]): Promise<ImportResult> {
     const { board, added } = await this.db.$transaction(async (tx) => {
       // Imports into one board wait for each other, even on two servers during a restart. The later
       // one then finds what the earlier one saved.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${this.boardId}, 0))`;
       const access = (await lockBoardAccess(tx, this.boardId, [by.userId])).get(by.userId);
-      const denial = liveDenial({ ...by, expiresAt: Infinity }, access, "EDITOR");
-      if (denial === CLOSE.noAccess) throw new HttpError(404, "Board not found");
-      if (denial === CLOSE.readOnly) throw new HttpError(403, "You don't have permission to do this");
-      if (denial) throw new HttpError(401, "Please sign in");
+      const refusal = refusalFor(by, access, "EDITOR");
+      if (refusal) throw refusal;
 
       const board = await this.#load(tx);
       const { doc, owners } = board;
@@ -305,22 +386,35 @@ export class Room {
   }
 
   /** Checks and saves a batch in one transaction, then sends it out. */
-  async #save(batch: Incoming[]) {
+  async #save(batch: Edit[]) {
     const denied = new Map<Connection, CloseCode>();
-    const added: Incoming[] = [];
+    const added: { from: Connection | null; update: Uint8Array }[] = [];
+    /** What to tell those who asked through the API, once this is saved. */
+    const answers: (() => void)[] = [];
     const sessions: { boardId: string; session: string; userId: string }[] = [];
     await this.db.$transaction(async (tx) => {
       // Asked from the database for every batch, never taken from memory.
-      const access = await lockBoardAccess(tx, this.boardId, [...new Set(batch.map(({ from }) => from.userId))]);
-      for (const { from, update } of batch) {
-        const denial = liveDenial(from, access.get(from.userId), "EDITOR");
-        if (denial) {
-          denied.set(from, denial);
-          continue;
+      const access = await lockBoardAccess(tx, this.boardId, [...new Set(batch.map(userOf))]);
+      for (const edit of batch) {
+        const userId = userOf(edit);
+        const from = isApiEdit(edit) ? null : edit.from;
+        if (isApiEdit(edit)) {
+          const refusal = refusalFor(edit.by, access.get(userId), "EDITOR");
+          if (refusal) {
+            answers.push(() => edit.reject(refusal));
+            continue;
+          }
+        } else {
+          const denial = liveDenial(edit.from, access.get(userId), "EDITOR");
+          if (denial) {
+            denied.set(edit.from, denial);
+            continue;
+          }
         }
-        const { news, started } = this.#apply(from, update);
-        added.push(...news.map((part) => ({ from, update: part })));
-        for (const session of started) sessions.push({ boardId: this.boardId, session, userId: from.userId });
+        const { news, started, answer } = this.#apply(edit);
+        if (answer) answers.push(answer);
+        added.push(...news.map((update) => ({ from, update })));
+        for (const session of started) sessions.push({ boardId: this.boardId, session, userId });
       }
       if (sessions.length > 0) await tx.boardSession.createMany({ data: sessions });
       if (added.length > 0) {
@@ -336,44 +430,78 @@ export class Room {
     }
     for (const [connection, code] of denied) this.#reject(connection, code);
     const authors = new Set<Connection>();
-    for (const { from } of batch) {
-      const member = this.#present.get(from);
+    for (const edit of batch) {
+      if (isApiEdit(edit)) continue;
+      const member = this.#present.get(edit.from);
       if (!member) continue;
       member.saved++;
-      authors.add(from);
+      authors.add(edit.from);
     }
     for (const author of authors) author.send({ type: "saved", count: this.#present.get(author)!.saved });
+    for (const answer of answers) answer();
   }
 
   /**
-   * Applies an update if it is acceptable. Returns the part that is new, which is nothing for one that
+   * Applies an edit if it is acceptable. Returns the part that is new, which is nothing for one that
    * was sent before, and the sessions that wrote for the first time and now belong to the sender.
    */
-  #apply(from: Connection, update: Uint8Array): { news: Uint8Array[]; started: Set<string> } {
+  #apply(edit: Edit): { news: Uint8Array[]; started: Set<string>; answer?: () => void } {
     const { doc, review, owners } = this.#board!;
+    const userId = userOf(edit);
     const news: Uint8Array[] = [];
     const collect = (part: Uint8Array) => news.push(part);
+    let answer: (() => void) | undefined;
     doc.on("update", collect);
     try {
-      Y.applyUpdate(doc, update);
-    } catch {
-      throw new RejectedUpdate(from, CLOSE.badMessage);
+      if (isApiEdit(edit)) {
+        doc.clientID = this.#apiSession(userId);
+        const value = doc.transact(() => edit.make(doc));
+        answer = () => edit.resolve(value);
+      } else Y.applyUpdate(doc, edit.update);
+    } catch (error) {
+      // An API edit that isn't possible, for example because the object is gone. It has changed nothing.
+      if (isApiEdit(edit) && error instanceof HttpError && news.length === 0) {
+        return { news, started: new Set(), answer: () => edit.reject(error) };
+      }
+      if (isApiEdit(edit)) throw error;
+      throw new RejectedUpdate(edit, CLOSE.badMessage);
     } finally {
       doc.off("update", collect);
     }
     // Yjs sets aside whatever builds on something it doesn't have.
     const incomplete = doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
     const { damage, actedAs, started, touched } = review();
-    if (damage || incomplete) throw new RejectedUpdate(from, CLOSE.conflict);
+    if (damage || incomplete) throw new RejectedUpdate(edit, CLOSE.conflict);
     // A session is claimed by writing with it first. One that has written before but has no owner on
     // record belongs to nobody.
-    for (const session of started) if (!owners.has(session)) owners.set(session, from.userId);
+    for (const session of started) if (!owners.has(session)) owners.set(session, userId);
     for (const session of actedAs) {
-      if (owners.get(session) !== from.userId) throw new RejectedUpdate(from, CLOSE.forged);
+      if (owners.get(session) !== userId) throw new RejectedUpdate(edit, CLOSE.forged);
     }
     if (!hasOnlyKnownParts(doc) || ![...touched].every((id) => isAcceptable(doc, id))) {
-      throw new RejectedUpdate(from, CLOSE.invalid);
+      throw new RejectedUpdate(edit, CLOSE.invalid);
     }
-    return { news, started };
+    return { news, started, answer };
   }
+
+  /** A session of this room for one person's API edits, so that they count as theirs like any other. */
+  #apiSession(userId: string): number {
+    const { doc, owners } = this.#board!;
+    let session = this.#apiSessions.get(userId);
+    // Taken by someone else is practically impossible, but then the edits would count as theirs.
+    while (session === undefined || (owners.get(String(session)) ?? userId) !== userId || (doc.store.clients.has(session) && !owners.has(String(session)))) {
+      session = randomInt(1, 2 ** 32);
+    }
+    this.#apiSessions.set(userId, session);
+    return session;
+  }
+}
+
+/** Why someone may not use the board through the API, or null if they may. */
+function refusalFor(by: Requester, access: LiveAccess | undefined, needed: Role): HttpError | null {
+  const denial = liveDenial({ expiresAt: Infinity, ...by }, access, needed);
+  if (denial === null) return null;
+  if (denial === CLOSE.noAccess) return new HttpError(404, "Board not found");
+  if (denial === CLOSE.readOnly) return new HttpError(403, "You don't have permission to do this");
+  return new HttpError(401, "Please sign in");
 }

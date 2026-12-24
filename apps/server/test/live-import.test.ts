@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasObject } from "@mirro/board";
-import { startApi, type TestApi } from "./helpers.ts";
+import { startApi, testUrl, type TestApi } from "./helpers.ts";
 import { boardInDatabase, connected, note, savedRows, setupBoard } from "./live-helpers.ts";
 
 let api: TestApi;
@@ -284,4 +284,19 @@ describe("failures", () => {
     expect(Object.keys(await boardInDatabase(api, t.boardId))).toHaveLength(300);
     expect(await savedRows(api, t.boardId)).toBe(6);
   });
+});
+
+it("repairs half an emoji in a copy and keeps all other text, the same for everyone", async () => {
+  // This server also tells what it has in its own memory, which is what the API answers with.
+  const server = await startApi(testUrl, undefined, undefined, { ENABLE_EVAL_API: "true" });
+  const vik = await connected(server, t.boardId, t.viewer);
+  const texts = ["a\ud83db", "\ude00", "😀 👩‍👩‍👧‍👦 🇮🇳", "ನಮಸ್ಕಾರ नमस्ते 你好 مرحبا"];
+  const copy = texts.map((text, i) => note(randomUUID(), { z: i, text }));
+  expect(await send(copy, t.editor, server)).toEqual({ status: 200, body: { added: 4, known: 0 } });
+  const repaired = copy.map((o, i) => ({ ...o, text: ["a\ufffdb", "\ufffd", ...texts.slice(2)][i]! }));
+  expect((await server.call("GET", `/boards/${t.boardId}/objects`, t.viewer.token)).body.objects).toEqual(repaired);
+  await vik.shows(asBoard(repaired));
+  await (await connected(server, t.boardId, t.viewer)).shows(asBoard(repaired));
+  await server.stop();
+  expect(await boardInDatabase(api, t.boardId)).toEqual(asBoard(repaired));
 });

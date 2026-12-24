@@ -1,12 +1,12 @@
 import express, { Router, type RequestHandler } from "express";
 import { z } from "zod";
-import { COLORS, LIMITS, OBJECT_TYPES, type CanvasObject } from "@mirro/board";
+import { COLORS, LIMITS, OLD_COPY_TYPES, type CanvasObject } from "@mirro/board";
 import type { PrismaClient } from "@mirro/db";
 import { requireBoardRole } from "../access.ts";
 import { currentUser } from "../auth/middleware.ts";
 import { HttpError } from "../errors.ts";
 import type { ImportBoard } from "../live/gateway.ts";
-import { idParam } from "../validation.ts";
+import { boardText, idParam } from "../validation.ts";
 
 /** A browser keeps at most about 5 million characters per website, so this fits almost every old copy. */
 const MAX_BODY = "6mb";
@@ -22,9 +22,9 @@ const number = z.number().min(-LIMITS.coordinate).max(LIMITS.coordinate);
  */
 const oldObject = z.strictObject({
   id: z.uuid(),
-  type: z.enum(OBJECT_TYPES),
+  type: z.enum(OLD_COPY_TYPES),
   x: number, y: number, w: number, h: number, z: number,
-  text: z.string().max(LIMITS.text),
+  text: boardText,
   color: z.enum(COLORS),
 }) satisfies z.ZodType<CanvasObject>;
 const importBody = z.object({ objects: z.array(z.unknown()) });

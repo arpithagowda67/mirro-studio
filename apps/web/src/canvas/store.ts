@@ -2,10 +2,10 @@ import { createContext, useContext } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { applyChanges, byStackingOrder, mergeChanges, record, reuseObjects, tidyStep, type Step } from "./changes.ts";
-import type { Person, StepResult } from "@mirro/board";
+import { zAbove, type Person, type StepResult } from "@mirro/board";
 import type { Previews } from "./presence.ts";
 import { isBlankText } from "./storage.ts";
-import { fitViewport, boundsOfAll, zoomAt } from "./geometry.ts";
+import { fitViewport, boundsOfAll, withContents, zoomAt } from "./geometry.ts";
 import type { Box, CanvasObject, Changes, Color, Objects, ObjectType, Point, Tool, Viewport } from "./types.ts";
 
 const HISTORY_LIMIT = 200;
@@ -116,6 +116,8 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
     const write = (changes: Changes) => show(applyChanges(get().objects, changes), mergeChanges(get().unsaved, changes));
     /** The step made by the last arrow-key move, while holding the key may still continue it. */
     let lastNudge: unknown;
+    /** What it moved. Holding the key keeps moving just that, not what a frame has come to lie around. */
+    let nudged: string[] = [];
     const latestStep = () => (shared ? shared.latestStep() : get().past.at(-1));
     const updateHistory = () =>
       set((s) => ({
@@ -177,7 +179,7 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
       marquee: null,
       viewport: { x: 0, y: 0, zoom: 1 },
       screen: { w: 0, h: 0 },
-      lastColor: { sticky: "yellow", text: "slate", rect: "blue", ellipse: "green", connector: "slate" },
+      lastColor: { sticky: "yellow", text: "slate", rect: "blue", ellipse: "green", connector: "slate", frame: "slate" },
 
       begin() {
         // Every edit starts here, so this one check keeps viewers and commenters from changing anything.
@@ -265,7 +267,7 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
         id: crypto.randomUUID(),
         type,
         ...box,
-        z: topZ() + 1,
+        z: zAbove(topZ()),
         text: "",
         color: get().lastColor[type],
       }),
@@ -302,26 +304,30 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
       duplicateSelected() {
         if (get().readOnly) return;
         const base = topZ();
-        const copies = selectedObjects()
-          .sort(byStackingOrder)
+        const originals = selectedObjects().sort(byStackingOrder);
+        // In order, because objects with the same z are stacked by ID.
+        const ids = originals.map(() => crypto.randomUUID()).sort();
+        const copies = originals
           .map((o, i) => ({
             ...o,
-            id: crypto.randomUUID(),
+            id: ids[i]!,
             x: o.x + DUPLICATE_OFFSET,
             y: o.y + DUPLICATE_OFFSET,
-            z: base + 1 + i,
+            z: zAbove(base, i + 1),
           }));
         if (copies.length === 0) return;
         get().edit(Object.fromEntries(copies.map((o) => [o.id, o])));
         set({ selected: copies.map((o) => o.id) });
       },
       moveSelected(dx, dy, repeat) {
-        const targets = selectedObjects();
-        if (get().readOnly || targets.length === 0) return;
+        if (get().readOnly || selectedObjects().length === 0) return;
         const last = latestStep();
+        // Continue the last step only if it is this same key press, so separate moves stay separate.
+        const goesOn = repeat && !!last && last === lastNudge;
+        const targets = goesOn ? nudged.flatMap((id) => get().objects[id] ?? []) : withContents(selectedObjects(), get().objects);
+        nudged = targets.map((o) => o.id);
         get().begin();
-        // Reopen the last step only if it is this same key press, so separate moves stay separate.
-        if (repeat && last && last === lastNudge) {
+        if (goesOn) {
           if (shared) extend = true;
           else set({ past: get().past.slice(0, -1), pending: last as Step });
         }

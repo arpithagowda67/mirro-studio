@@ -39,6 +39,9 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `JWT_SECRET` | API | Signs sign-in tokens; at least 32 characters. Changing it signs everyone out |
 | `WEB_ORIGIN` | API | Web addresses that may call the API, separated by commas. Default `http://localhost:5173` |
 | `PORT`, `WORKER_PORT` | API, worker | Default 4000 and 4100 |
+| `ENABLE_EVAL_API` | API | `true` turns on the contest's test endpoints. Anything else leaves them off |
+| `EVAL_RATE_LIMIT` | API | Test boards one address may create in 15 minutes. Default 300, also when empty |
+| `TRUST_PROXY` | API | How many of the host's own proxies stand in front of the API (0 to 9). Default 0: `X-Forwarded-For` is ignored |
 | `VITE_API_URL` | web build | The API's address. Empty in development, where Vite passes requests on |
 | `PG_BIN` | `db:start`, `db:stop` | PostgreSQL's program folder, if it isn't `C:/Program Files/PostgreSQL/18/bin` |
 
@@ -76,7 +79,7 @@ notifications and AI exist but are still unused.
 - [ ] 5. Snapshots, offline storage, version history, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
 - [ ] 7. AI facilitator
-- [ ] 8. Evaluation API, wider tests, 2,000-object performance
+- [ ] 8. Wider tests, 2,000-object performance (the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [ ] 10. Deployment
 
@@ -138,6 +141,57 @@ Found and fixed by this final round:
   can't be put back.
 - **Signing up could fail with an error on a very busy server,** because it waited only 2 seconds for a free database
   connection. It now waits up to 10.
+
+## Verified on 24 Dec, evaluation API and frames
+
+- 288 server tests, 140 web tests and 77 board tests pass; type checks pass in all five packages; the web build succeeds.
+- Twelve different people editing one board while 360 requests come in: nothing is lost, and everyone, a newcomer, the
+  API and the database have the same board.
+- 51 browser checks in headless Edge pass: the 45 from phase 4 and 6 for frames and the API, one of them with six windows
+  and 120 requests at once.
+- On one computer with a local database: about 12 ms per request one after another; 1,500 creations at once over 100
+  connections took 3.0 s; reading 2,131 objects took 40 ms. A hosted database will be slower.
+
+## Evaluation API (`apps/server/src/boards/evaluation.ts`)
+
+The contest's tests use these. The paths and field names are fixed. They exist only with `ENABLE_EVAL_API=true`.
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| POST `/api/eval/session` | anyone, rate limited | `201` with `board_id`, `owner_token`, `editor_token`, `commenter_token`, `viewer_token` |
+| GET `/api/boards/:id/objects` | viewer | `200 {"objects": [{id, type, x, y, w, h, text, color, z}]}`, back to front |
+| POST `/api/boards/:id/objects` | editor | `201 {"id"}` |
+| PATCH `/api/boards/:id/objects/:objectId` | editor | `200` with the whole object |
+
+- **One path for all edits.** A request joins the queue of the board's room, next to updates from browsers. It is made in
+  the same Yjs document, passes the same checks, is saved in the same transaction and is sent to every browser. The
+  answer comes after the commit.
+- **At the same time:** the queue does one batch after another. A PATCH writes only the fields it names, so changes to
+  different fields all survive. For the same field, the last one in the queue wins, for everyone.
+- **Whose edit it is:** the user of the token, in a session of the server's own. No browser's undo touches it, and a
+  deleted object can be neither changed nor brought back (`404`).
+- **If the database fails,** the edit is tried once more in a fresh room. The object's ID stays the same, so nothing is
+  doubled. After that the answer is `503`. A client that sends a POST again itself creates a second object.
+- Errors: `400` bad data, `401` no valid token, `403` role too low, `404` unknown or deleted, `429` too many test boards.
+- A missing position is 0, and a missing size, colour or text gets a default. Unknown fields are ignored.
+- **Stacking:** `z` may be from -1,000,000 to 1,000,000. Without it, an object goes one above the highest on the board,
+  which may be more than that. Nothing new, from the API or the canvas, goes above 1,000,000,000, the most the server
+  stores. Objects at that limit share it and are ordered by ID. Only a changed client or an old copy can get there.
+- **Text** is stored as sent, but half an emoji becomes `�`, in imported old copies too. Otherwise the server's memory
+  would differ from the database and the browsers.
+- **Rights are checked twice:** when a request arrives and when it is its turn on the board. This includes GET.
+- After a request, the board stays in the server's memory for 30 seconds, so the next request doesn't load it again.
+- Test users can't sign in with a password. Test boards are never cleaned up.
+
+## Frames
+
+- A frame is an ordinary object whose `text` is its title. All frames lie behind all other objects.
+- It is held by its title or border. Its inside lets clicks through, so notes in it can be box-selected.
+- **Moving it on the canvas moves what is completely inside,** as one undo step. What sticks out stays. This is worked out
+  from the positions when the move starts; nothing about it is stored. So a frame that is dropped around a note takes
+  the note along the next time.
+- Resizing or deleting it changes nothing else. Duplicating copies only the frame. The API moves only the frame.
+- Others see a drag of more than 100 objects only when it ends, and that includes a frame with its contents.
 
 ## Canvas (`apps/web/src/canvas`)
 
@@ -331,8 +385,7 @@ is one Yjs update.
 
 - The worker only has a health check; it does not process jobs until phase 7.
 - Arrows don't stay attached to shapes.
-- Frames, which the contest API also lists, can't be created or drawn. No phase covers them yet.
-  Saved objects of an unknown type are kept but not shown.
+- Saved objects of a type this version doesn't know are kept but not shown.
 - Dashboard templates and recent activity.
 
 ## Decisions
@@ -359,5 +412,8 @@ is one Yjs update.
 ## Before deployment
 
 - Choose a host that keeps one API process running, allows WebSockets, and doesn't run the old and new version side by side.
-- Set Express `trust proxy` for the chosen host, or the login rate limit will treat all visitors as one.
+- Set `TRUST_PROXY` to the number of proxies the chosen host has. Too low, and the rate limits for signing in and test
+  boards treat all visitors as one. Too high, or if the API can also be reached around the proxies, and visitors can
+  invent addresses to get past the limits.
+- Turn on `ENABLE_EVAL_API` for the contest, and ask the organisers how their browsers will sign in with the tokens.
 - Set a new `JWT_SECRET`, `WEB_ORIGIN` and `VITE_API_URL`; make the web host serve `index.html` for every route.

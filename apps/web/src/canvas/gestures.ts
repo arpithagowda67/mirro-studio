@@ -1,4 +1,4 @@
-import { boxFromPoints, boundsOf, defaultBox, drawnBox, fitResized, overlaps, resize, toWorld, usableBox } from "./geometry.ts";
+import { boxFromPoints, boundsOf, defaultBox, drawnBox, fitResized, contains, overlaps, resize, toWorld, usableBox, withContents } from "./geometry.ts";
 import type { CanvasStore } from "./store.ts";
 import type { CanvasObject, Handle, ObjectType, Point } from "./types.ts";
 
@@ -64,7 +64,8 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
     const selected = s.selected.includes(id) ? s.selected : [id];
     s.select(selected);
     s.begin();
-    const originals = selected.flatMap((selectedId) => s.objects[selectedId] ?? []);
+    // Decided once, when the drag starts, so a frame doesn't pick up what it passes over.
+    const originals = withContents(selected.flatMap((selectedId) => s.objects[selectedId] ?? []), s.objects);
     return { kind: "move", from, tapped: id, originals, dragged: false };
   }
 
@@ -80,7 +81,8 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
     if (g.kind === "marquee") {
       if (!(g.dragged ||= farEnough)) return;
       const box = boxFromPoints(g.from, to);
-      const inside = Object.values(s.objects).filter((o) => overlaps(boundsOf(o), box));
+      // A frame only if all of it is, or selecting notes inside a frame would select the frame too.
+      const inside = Object.values(s.objects).filter((o) => (o.type === "frame" ? contains : overlaps)(box, boundsOf(o)));
       store.setState({ marquee: box, selected: [...new Set([...g.base, ...inside.map((o) => o.id)])] });
     } else if (g.kind === "move") {
       if (!(g.dragged ||= farEnough)) return;

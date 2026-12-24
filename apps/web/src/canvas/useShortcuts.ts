@@ -10,6 +10,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   r: "rect",
   o: "ellipse",
   a: "connector",
+  f: "frame",
 };
 
 const NUDGES: Record<string, [number, number]> = {

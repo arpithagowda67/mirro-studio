@@ -48,7 +48,8 @@ export const savedRows = (api: TestApi, boardId: string) => api.db.boardUpdate.c
 /** The board as someone would find it who only has the database. */
 export async function boardInDatabase(api: TestApi, boardId: string) {
   const doc = new Y.Doc();
-  for (const { data } of await api.db.boardUpdate.findMany({ where: { boardId } })) Y.applyUpdate(doc, data);
+  // In the order they were saved, as the server loads them. PostgreSQL promises no order by itself.
+  for (const { data } of await api.db.boardUpdate.findMany({ where: { boardId }, orderBy: { id: "asc" } })) Y.applyUpdate(doc, data);
   return readObjects(doc);
 }
 

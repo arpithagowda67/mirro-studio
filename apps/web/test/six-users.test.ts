@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import * as Y from "yjs";
 import { CLOSE, writeChanges } from "@mirro/board";
-import { startApi, type TestApi } from "../../server/test/helpers.ts";
+import { startApi, testUrl, type TestApi } from "../../server/test/helpers.ts";
 import {
   boardInDatabase, change, connected, createUser, note, savedRows, setupBoard,
 } from "../../server/test/live-helpers.ts";
@@ -17,7 +17,7 @@ let boardId: string;
 let users: Awaited<ReturnType<typeof createUser>>[];
 let six: Person[];
 beforeAll(async () => {
-  api = await startApi();
+  api = await startApi(testUrl, undefined, undefined, { ENABLE_EVAL_API: "true" });
 });
 afterAll(() => api.stop());
 beforeEach(async () => {
@@ -71,7 +71,8 @@ it.each([1, 2, 3])("everyone doing everything at once ends with the same board (
       for (let i = 0; i < 30; i++) {
         const others = shared.slice(1).filter((id) => person.s().objects[id]);
         const some = others[roll(others.length || 1)];
-        const kind = roll(9);
+        // Chitra types first, because the check of her typing below needs some.
+        const kind = who === 2 && i === 0 ? 1 : roll(9);
         if (kind === 0) person.add((["sticky", "rect", "ellipse", "connector"] as const)[roll(4)], roll(900));
         else if (kind === 1) {
           const mark = `<${who}:${i}>`;
@@ -321,3 +322,49 @@ it("six people import at the same time while they work: once each, and nothing s
   expect((await send(2, copy)).body).toEqual({ added: 0, known: 30 });
   expect(await converge()).not.toHaveProperty(copy[1]!.id);
 });
+
+it("twelve people edit while requests come in: nothing is lost, and everyone has the same board", { timeout: 60_000 }, async () => {
+  const more = await Promise.all(Array.from({ length: 6 }, (_, i) => createUser(api, `Guest ${i}`)));
+  await Promise.all(more.map((user) => people.setRole(user, "EDITOR")));
+  const twelve = [...six, ...(await Promise.all(more.map((user) => openCanvas(api, boardId, user))))];
+  const everyone = [...users, ...more];
+  const path = `/boards/${boardId}/objects`;
+  const request = async (method: string, address: string, who: number, body: object) => {
+    const res = await api.call(method, address, everyone[who]!.token, body);
+    expect([200, 201]).toContain(res.status);
+    return res.body.id as string;
+  };
+  const shared = await request("POST", path, 0, { type: "sticky", x: 0, y: 0, w: 200, h: 200, text: "" });
+  await Promise.all(twelve.map((person) => expect.poll(() => person.s().objects[shared]).toBeDefined()));
+
+  const ids = [shared];
+  const marks: string[] = [];
+  const types = ["sticky", "rect", "ellipse", "text", "connector", "frame"] as const;
+  await Promise.all([
+    ...twelve.map(async (person, who) => {
+      for (let i = 0; i < 15; i++) {
+        const mark = `<${who}:${i}>`;
+        marks.push(mark);
+        person.type(shared, `${person.text(shared)}${mark}`);
+        ids.push(person.add(types[i % 3], i * 10));
+        await pause(10);
+      }
+    }),
+    ...twelve.map(async (_, who) => {
+      for (let i = 0; i < 15; i++) {
+        ids.push(await request("POST", path, who, { type: types[i % 6], x: i, y: who, w: 100, h: 50, text: mark(who, i) }));
+        await request("PATCH", `${path}/${shared}`, who, i % 2 ? { x: who, y: who } : { w: 200 + i });
+      }
+    }),
+  ]);
+  const board = await converge(twelve);
+  expect(ids).toHaveLength(1 + 12 * 30);
+  expect(Object.keys(board).sort()).toEqual([...ids].sort());
+  for (const typed of marks) expect(board[shared]!.text).toContain(typed);
+  expect(board[shared]!.x).toBe(board[shared]!.y);
+  for (const person of twelve) expect(person.status()).toMatchObject({ refusal: null, ended: null });
+  const { body } = await api.call("GET", path, everyone[3]!.token);
+  expect(Object.fromEntries(body.objects.map((o: { id: string }) => [o.id, o]))).toEqual(board);
+});
+
+const mark = (who: number, i: number) => `api ${who}:${i}`;

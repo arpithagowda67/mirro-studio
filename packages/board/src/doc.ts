@@ -61,6 +61,23 @@ export function readObject(doc: Y.Doc, id: string): CanvasObject | null {
   return isCanvasObject(object) ? object : null;
 }
 
+/** The highest z on the board, or 0. New objects go above it. */
+export function topZ(doc: Y.Doc): number {
+  let top = 0;
+  for (const [id, shared] of objectsOf(doc).entries()) {
+    const z = shared instanceof Y.Map ? shared.get("z") : undefined;
+    if (typeof z === "number" && z > top && isPresent(doc, id)) top = z;
+  }
+  return top;
+}
+
+/**
+ * The z for something new that goes `steps` above `top`. Never more than the server stores, or one
+ * object at the limit would keep everybody from adding another. Objects at the limit share it, and
+ * are then ordered by ID.
+ */
+export const zAbove = (top: number, steps = 1) => Math.min(top + steps, LIMITS.coordinate);
+
 /** Every object that is on the board and that this version can draw. */
 export function readObjects(doc: Y.Doc): Objects {
   const objects: Record<string, CanvasObject> = {};

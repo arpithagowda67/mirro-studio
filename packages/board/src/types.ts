@@ -5,8 +5,10 @@ export interface Box {
   h: number;
 }
 
-export const OBJECT_TYPES = ["sticky", "text", "rect", "ellipse", "connector"] as const;
+export const OBJECT_TYPES = ["sticky", "text", "rect", "ellipse", "connector", "frame"] as const;
 export type ObjectType = (typeof OBJECT_TYPES)[number];
+/** The types that existed before boards were shared, so the only ones an old browser copy can hold. */
+export const OLD_COPY_TYPES = ["sticky", "text", "rect", "ellipse", "connector"] as const satisfies readonly ObjectType[];
 
 export const COLORS = ["yellow", "orange", "pink", "purple", "blue", "green", "slate"] as const;
 export type Color = (typeof COLORS)[number];
@@ -14,6 +16,7 @@ export type Color = (typeof COLORS)[number];
 /**
  * One thing on the board, as plain data in world coordinates.
  * A connector runs from (x, y) to (x + w, y + h), so its w and h may be negative.
+ * A frame's text is its title. It holds no list of its contents: what lies inside it is inside it.
  */
 export interface CanvasObject extends Box {
   id: string;
@@ -46,5 +49,6 @@ export function isCanvasObject(value: unknown): value is CanvasObject {
   );
 }
 
-/** Back to front. Equal z values are ordered by ID, so every browser draws the same order. */
-export const byStackingOrder = (a: CanvasObject, b: CanvasObject) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const isFrame = (o: CanvasObject) => Number(o.type === "frame");
+/** Back to front, with all frames at the back. Equal z values are ordered by ID, so every browser draws the same order. */
+export const byStackingOrder = (a: CanvasObject, b: CanvasObject) => isFrame(b) - isFrame(a) || a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

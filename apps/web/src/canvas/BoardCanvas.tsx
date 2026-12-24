@@ -153,7 +153,8 @@ const VisibleObjects = memo(function VisibleObjects() {
   const shown = useMemo(() => {
     if (previews.size === 0) return sorted;
     const placed = sorted.map((o) => (o.id in unsaved || o.id === editingId ? o : withPreview(o, previews.get(o.id))));
-    return [...placed, ...drawnByOthers(previews, objects)];
+    const drawn = drawnByOthers(previews, objects);
+    return drawn.length > 0 ? [...placed, ...drawn].sort(byStackingOrder) : placed;
   }, [sorted, previews, unsaved, editingId, objects]);
   const area = {
     x: ((column - 1) * TILE) / zoom,
