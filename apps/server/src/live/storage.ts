@@ -44,7 +44,8 @@ function unpack(row: { boardId: string; lastUpdateId: bigint; state: Uint8Array 
   return digestOf(row.boardId, row.lastUpdateId, update).equals(row.state.subarray(0, DIGEST)) ? update : null;
 }
 
-const isIncomplete = (doc: Y.Doc) => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
+/** The document refers to something it doesn't contain. */
+export const isIncomplete = (doc: Y.Doc) => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
 
 /** Fails if the complete board can't be put together. It never returns part of one. */
 export async function loadBoard(db: Db, boardId: string, log: Logger): Promise<Stored> {
@@ -82,6 +83,29 @@ export async function loadBoard(db: Db, boardId: string, log: Logger): Promise<S
   return { doc, covered, tail: rows.length, lastId: rows.at(-1)?.id ?? covered, damaged: bad > 0 };
 }
 
+/**
+ * Makes every other server wait that wants to save to this board, until the transaction ends. So the
+ * edits of a board are committed in the order of their IDs, and whoever has the lock can see them all.
+ */
+export const lockSaving = (tx: Prisma.TransactionClient, boardId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${boardId}, 0))`;
+
+/**
+ * The edits after `lastId`, which another server has saved. Null if some of them may have been removed
+ * since, because snapshots have them. Then the whole board has to be loaded again.
+ */
+export async function loadLater(db: Pick<PrismaClient, "$queryRaw">, boardId: string, lastId: bigint) {
+  // One statement, so that no edits can be removed between looking at the snapshots and at the edits.
+  const rows = await db.$queryRaw<{ oldest: bigint | null; id: bigint | null; data: Uint8Array }[]>`
+    SELECT s.oldest, u.id, u.data
+    FROM (SELECT min("lastUpdateId") AS oldest FROM "BoardSnapshot" WHERE "boardId" = ${boardId}) s
+    LEFT JOIN "BoardUpdate" u ON u."boardId" = ${boardId} AND u.id > ${lastId}
+    ORDER BY u.id`;
+  // Edits are removed only up to the oldest snapshot that is kept.
+  if ((rows[0]?.oldest ?? 0n) > lastId) return null;
+  return rows.flatMap(({ id, data }) => (id === null ? [] : [{ id, data }]));
+}
+
 /** What a new copy of the document contains that was loaded from these bytes alone. */
 const tryOut = (update: Uint8Array) =>
   new Promise<Y.Snapshot>((resolve, reject) => {
@@ -90,6 +114,9 @@ const tryOut = (update: Uint8Array) =>
     thread.once("error", reject);
     thread.once("exit", () => reject(new Error("The snapshot check ended without a result")));
   });
+
+/** Another server saved or removed edits that this one still counts on. */
+export class UnknownEdits extends Error {}
 
 /**
  * Stores the document as it is at the moment of the call. It may go on changing meanwhile, and edits
@@ -110,7 +137,7 @@ export async function saveSnapshot(db: PrismaClient, boardId: string, board: Sto
     const rows = await tx.$queryRaw<unknown[]>`SELECT id FROM "Board" WHERE id = ${boardId} FOR UPDATE`;
     if (rows.length === 0) return false; // The board has just been deleted.
     const known = await tx.boardUpdate.count({ where: { boardId, id: { gt: covered, lte: lastId } } });
-    if (known !== tail) throw new Error("The database has edits that this server doesn't know");
+    if (known !== tail) throw new UnknownEdits("The database has other edits than this server thinks");
     if (damaged) await tx.boardSnapshot.deleteMany({ where: { boardId, lastUpdateId: { gt: covered } } });
     const where = { boardId_lastUpdateId: { boardId, lastUpdateId: lastId } };
     await tx.boardSnapshot.upsert({ where, create: { boardId, lastUpdateId: lastId, state }, update: { state } });

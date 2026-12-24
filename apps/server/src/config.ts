@@ -11,6 +11,8 @@ const schema = z.object({
     .string()
     .default("http://localhost:5173")
     .transform((value) => value.split(",").map((origin) => origin.trim())),
+  /** Folder of the built website, if the API should serve it too. Then one address is enough for everything. */
+  WEB_DIR: z.preprocess(blankAsUnset, z.string().optional()),
   /** The contest's test endpoints (see boards/evaluation.ts). On only if this is exactly "true". */
   ENABLE_EVAL_API: z
     .string()
@@ -28,7 +30,8 @@ const schema = z.object({
 export type Config = z.infer<typeof schema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const result = schema.safeParse(env);
+  // Render tells each app its public address, so nobody has to type it.
+  const result = schema.safeParse({ ...env, WEB_ORIGIN: env.WEB_ORIGIN?.trim() || env.RENDER_EXTERNAL_URL });
   if (!result.success) {
     // Name the bad variables only, so secret values never reach the logs.
     const names = result.error.issues.map((issue) => issue.path.join(".")).join(", ");

@@ -20,6 +20,11 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
+  // Render ends the process after 30 seconds. Until then the database could be what doesn't answer.
+  setTimeout(() => {
+    log.error("Could not stop in time");
+    process.exit(1);
+  }, 25_000).unref();
   await api.close();
   await db.$disconnect();
   process.exit(0);

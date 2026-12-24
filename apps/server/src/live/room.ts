@@ -9,7 +9,9 @@ import type { PrismaClient, Role } from "@mirro/db";
 import { hasRole, liveDenial, loadBoardAccess, lockBoardAccess, type LiveAccess, type LiveUser } from "../access.ts";
 import { HttpError } from "../errors.ts";
 import { PresenceBoard, type Participant } from "./presence.ts";
-import { loadBoard, removeCovered, saveSnapshot, type Stored } from "./storage.ts";
+import {
+  isIncomplete, loadBoard, loadLater, lockSaving, removeCovered, saveSnapshot, UnknownEdits, type Stored,
+} from "./storage.ts";
 
 /** One browser tab that is connected to a board. */
 export interface Connection extends LiveUser, Participant {
@@ -92,6 +94,10 @@ class RejectedUpdate extends Error {
  * Tasks run strictly one after another. An update is checked and saved first, and only then sent to
  * the others and confirmed to its author. So between tasks the document holds exactly what is in the
  * database, and nobody ever sees an edit that may still be refused or lost.
+ *
+ * While a new version is deployed, the old server keeps running for a minute or two, and both may have
+ * the same board open. They take turns saving, and each takes in what the other has saved before it
+ * checks an edit. In between, `sync` does the same for people who only watch.
  */
 export class Room {
   #board: Loaded | null = null;
@@ -107,6 +113,8 @@ export class Room {
   #lastTask: Promise<void> = Promise.resolve();
   #tasks = 0;
   #failed = false;
+  /** The document has to be loaded again, because it isn't certain to match the database. */
+  #outdated = false;
   #nextSnapshot = 0;
   /** The snapshot that is being made, if any. */
   #snapshot: Promise<void> | null = null;
@@ -127,7 +135,7 @@ export class Room {
       const access = (await loadBoardAccess(this.db, this.boardId, [connection.userId])).get(connection.userId);
       const denial = liveDenial(connection, access, "VIEWER");
       if (denial) return connection.close(denial);
-      const { doc } = (this.#board ??= await this.#load());
+      const { doc } = await this.#current();
       let missing: Uint8Array;
       try {
         missing = Y.encodeStateAsUpdate(doc, vector);
@@ -173,7 +181,7 @@ export class Room {
     let answer: { value: T } | undefined;
     let refusal: HttpError | null = null;
     await this.#run(async () => {
-      const { doc } = (this.#board ??= await this.#load());
+      const { doc } = await this.#current();
       // Last, so that nothing slow comes between this check and reading.
       const access = await loadBoardAccess(this.db, this.boardId, [by.userId]);
       refusal = refusalFor(by, access.get(by.userId), "VIEWER");
@@ -219,6 +227,20 @@ export class Room {
     const member = this.#present.get(from);
     if (!member) return;
     this.#presence.update(from, drag && hasRole(member.role, "EDITOR") ? { ...change, drag } : change);
+  }
+
+  /** Shows people here what another server has saved. */
+  async sync(): Promise<void> {
+    // Anything else that is waiting does the same.
+    if (this.#tasks > 0 || this.#present.size === 0) return;
+    await this.#run(async () => {
+      try {
+        await this.#current();
+      } catch (err) {
+        // Nobody loses anything by seeing it later.
+        this.log.warn({ err, boardId: this.boardId }, "Could not look for edits of another server");
+      }
+    });
   }
 
   /** Checks again what people here may do: everyone, or just one user. */
@@ -282,6 +304,7 @@ export class Room {
     this.#snapshot = saveSnapshot(this.db, this.boardId, board)
       .then(() => removeCovered(this.db, this.boardId))
       .catch((err: unknown) => {
+        if (err instanceof UnknownEdits) this.#outdated = true;
         this.#nextSnapshot = Date.now() + SNAPSHOT_RETRY_MS;
         this.log.warn({ err, boardId: this.boardId }, "Could not make a snapshot of a board; trying again later");
       })
@@ -334,6 +357,44 @@ export class Room {
     };
   }
 
+  /** The board as it is in the database now, with everything that other servers have saved. */
+  async #current(db: Pick<PrismaClient, "boardUpdate" | "boardSnapshot" | "boardSession" | "$queryRaw"> = this.db): Promise<Loaded> {
+    const board = this.#board;
+    if (!board) return (this.#board = await this.#load(db));
+    const later = this.#outdated ? null : await loadLater(db, this.boardId, board.lastId);
+    if (later?.length === 0) return board;
+    if (later) {
+      const sessions = await db.boardSession.findMany({ where: { boardId: this.boardId } });
+      const update = Y.mergeUpdates(later.map(({ data }) => data));
+      Y.applyUpdate(board.doc, update);
+      board.review(); // The other server has already checked it.
+      for (const { session, userId } of sessions) board.owners.set(session, userId);
+      if (!isIncomplete(board.doc)) {
+        board.tail += later.length;
+        board.lastId = later.at(-1)!.id;
+        this.#sendAll(update);
+        return board;
+      }
+      this.#outdated = true;
+    }
+    const known = Y.encodeStateVector(board.doc);
+    const fresh = await this.#load(db);
+    this.#adopt(fresh, known);
+    return fresh;
+  }
+
+  /** Goes on with a copy that was just loaded. `known` is what people here have at least, if that is certain. */
+  #adopt(fresh: Loaded, known?: Uint8Array) {
+    const news = this.#board !== null && fresh.lastId > this.#board.lastId;
+    this.#board = fresh;
+    this.#outdated = false;
+    if (news) this.#sendAll(Y.encodeStateAsUpdate(fresh.doc, known));
+  }
+
+  #sendAll(update: Uint8Array) {
+    for (const connection of [...this.#present.keys()]) connection.send(update);
+  }
+
   async #saveWaiting() {
     let batch = this.#waiting;
     this.#waiting = [];
@@ -349,7 +410,7 @@ export class Room {
         } catch (error) {
           if (!(error instanceof RejectedUpdate)) throw error;
           // The document may hold part of the rejected update, so load it again and save the others.
-          this.#board = await this.#load();
+          this.#adopt(await this.#load());
           const { edit, code } = error;
           this.log.warn({ boardId: this.boardId, userId: userOf(edit), code }, "Refused an unacceptable board update");
           if (isApiEdit(edit)) {
@@ -378,7 +439,7 @@ export class Room {
     const { board, added } = await this.db.$transaction(async (tx) => {
       // Imports into one board wait for each other, even on two servers during a restart. The later
       // one then finds what the earlier one saved.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${this.boardId}, 0))`;
+      await lockSaving(tx, this.boardId);
       const access = (await lockBoardAccess(tx, this.boardId, [by.userId])).get(by.userId);
       const refusal = refusalFor(by, access, "EDITOR");
       if (refusal) throw refusal;
@@ -406,12 +467,8 @@ export class Room {
     }, TRANSACTION);
 
     // Committed. Go on with the fresh copy, and send everyone here what is new in it.
-    if (added > 0 && this.#board) {
-      const news = Y.encodeStateAsUpdate(board.doc, Y.encodeStateVector(this.#board.doc));
-      for (const connection of [...this.#present.keys()]) connection.send(news);
-    }
     board.review();
-    this.#board = board;
+    this.#adopt(board, this.#board ? Y.encodeStateVector(this.#board.doc) : undefined);
     return { added, known: objects.length - added };
   }
 
@@ -423,6 +480,9 @@ export class Room {
     const answers: (() => void)[] = [];
     const sessions: { boardId: string; session: string; userId: string }[] = [];
     const ids = await this.db.$transaction(async (tx) => {
+      // First, so that this server and another one never check edits without knowing each other's.
+      await lockSaving(tx, this.boardId);
+      await this.#current(tx);
       // Asked from the database for every batch, never taken from memory.
       const access = await lockBoardAccess(tx, this.boardId, [...new Set(batch.map(userOf))]);
       for (const edit of batch) {

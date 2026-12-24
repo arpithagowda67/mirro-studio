@@ -37,13 +37,29 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `DATABASE_URL` | API, worker, migrations | The PostgreSQL database |
 | `TEST_DATABASE_URL` | tests | A separate database. The tests write to it and don't clean up |
 | `JWT_SECRET` | API | Signs sign-in tokens; at least 32 characters. Changing it signs everyone out |
-| `WEB_ORIGIN` | API | Web addresses that may call the API, separated by commas. Default `http://localhost:5173` |
+| `WEB_ORIGIN` | API | Web addresses that may call the API, separated by commas. Default: the address Render gives the app, otherwise `http://localhost:5173` |
+| `WEB_DIR` | API | Folder of the built website, from `apps/server`. Empty: the API serves no website |
 | `PORT`, `WORKER_PORT` | API, worker | Default 4000 and 4100 |
 | `ENABLE_EVAL_API` | API | `true` turns on the contest's test endpoints. Anything else leaves them off |
 | `EVAL_RATE_LIMIT` | API | Test boards one address may create in 15 minutes. Default 300, also when empty |
 | `TRUST_PROXY` | API | How many of the host's own proxies stand in front of the API (0 to 9). Default 0: `X-Forwarded-For` is ignored |
 | `VITE_API_URL` | web build | The API's address. Empty in development, where Vite passes requests on |
 | `PG_BIN` | `db:start`, `db:stop` | PostgreSQL's program folder, if it isn't `C:/Program Files/PostgreSQL/18/bin` |
+
+### Hosting (prepared, not deployed yet)
+
+- **Render** (`render.yaml`): one free app in Singapore serves the website, the API and the live connection from one address.
+  Each deployment also runs new migrations, while the old version still runs, so they must suit both. A push doesn't
+  deploy: start each deployment on Render. The worker isn't deployed, as it has no jobs yet.
+- **Neon**: PostgreSQL in Singapore; the migrations are applied. On Render, `DATABASE_URL` is Neon's direct address (without
+  `-pooler`), because migrations need it.
+- **Live data is kept away from development.** `.env` has the local database, and Neon's settings are only in `.env.neon`,
+  which nothing reads by itself. Neither is committed. If `.env` ever points elsewhere, for example after `neon env pull`,
+  then `dev`, `db:migrate`, the server tests and `bench` refuse to start (`scripts/local-db.mjs`). `db:deploy` and
+  `npm start` don't check, because they are also meant for the live database. They use whatever `DATABASE_URL` says.
+- Render's health check asks for a file, not `/api/health`, so that Neon can sleep.
+- To do after the first deployment: measure the right `TRUST_PROXY`. Until then all visitors share one limit of 30 sign-ins
+  in 15 minutes, so don't share the link before.
 
 ### Database migrations
 
@@ -158,6 +174,17 @@ Found and fixed by this final round:
   packages; the web build succeeds.
 - The same 51 browser checks in headless Edge pass.
 - A real server was killed 6 times under 50 parallel requests: none of 2,315 confirmed creations was lost.
+
+## Verified on 25 Dec, preparation for Render
+
+- 337 server tests, 140 web tests and 78 board tests pass; type checks pass in all five packages; the web build succeeds.
+  `render.yaml` is valid by Render's own schema.
+- The 51 browser checks in headless Edge pass against the app as Render starts it, with everything on one address.
+- With two real server processes on one database, as during a deployment, nothing was refused or lost. Stopping a server
+  under constant requests took about 0.2 seconds, three times, and lost nothing it had confirmed.
+- One creation takes about 5 ms longer than before, because each save first looks for edits of another server. Many at once
+  take as long as before.
+- None of this says how fast Render's free server is.
 
 ## Snapshots (`apps/server/src/live/storage.ts`)
 
@@ -370,10 +397,15 @@ is one Yjs update.
 - **Objects are checked before saving** (`4422`): known types need sensible numbers, a known colour and text of at most
   50,000 characters. Types this version doesn't know are accepted up to 200,000 characters.
 - Editors can still change or delete any object, or copy its text into a new one. That is what the role allows.
-- **Run one API server only, and stop the old one completely before starting a new one** (no rolling restarts). A room
-  is in memory and never hears of edits made through another server. With two running, people would see different
-  boards, and an edit that builds on something the other server saved would be refused (`4409`) and dropped from that
-  tab. What is already saved is never damaged. More servers need a message channel between them.
+- **Two servers for a short time are fine.** Render keeps the old one for at least a minute after the new one has started.
+  Servers take turns saving to a board (a database lock per board), and before checking an edit, each takes in what the
+  other has saved. If snapshots have replaced some of that, it loads the whole board again. Someone who joins or asks
+  through the API gets everything too, and people who only watch see it within 5 seconds.
+- **Not meant for permanent use with several servers.** Cursors and selections aren't shared between them, and edits from
+  the other server take up to 5 seconds to appear. That would need a message channel between them.
+- **Stopping** (`server.ts`): no new requests or connections; requests that have begun are answered (5 seconds at most);
+  edits that have arrived are saved and browsers are told to reconnect (14 seconds at most); then the database is
+  disconnected. After 25 seconds the process ends in any case. Browsers send again what wasn't confirmed.
 
 ## Roles
 
@@ -449,9 +481,9 @@ is one Yjs update.
 
 ## Before deployment
 
-- Choose a host that keeps one API process running, allows WebSockets, and doesn't run the old and new version side by side.
+- The host is Render, set up in `render.yaml`. It may run the old and new version side by side for a while (see "Live connection").
 - Set `TRUST_PROXY` to the number of proxies the chosen host has. Too low, and the rate limits for signing in and test
   boards treat all visitors as one. Too high, or if the API can also be reached around the proxies, and visitors can
   invent addresses to get past the limits.
 - Turn on `ENABLE_EVAL_API` for the contest, and ask the organisers how their browsers will sign in with the tokens.
-- Set a new `JWT_SECRET`, `WEB_ORIGIN` and `VITE_API_URL`; make the web host serve `index.html` for every route.
+- On Render, type in `DATABASE_URL`. It makes a `JWT_SECRET` by itself, and `WEB_ORIGIN` and `VITE_API_URL` aren't needed.

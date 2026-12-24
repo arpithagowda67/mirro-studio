@@ -13,6 +13,7 @@ import { sharingRoutes } from "./boards/sharing.ts";
 import type { Config } from "./config.ts";
 import { errorHandler, notFound } from "./errors.ts";
 import type { AccessChanged, BoardAccess, ImportBoard } from "./live/gateway.ts";
+import { website } from "./website.ts";
 import { workspaceRoutes } from "./workspaces/routes.ts";
 
 export interface AppDeps {
@@ -32,6 +33,7 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   app.set("trust proxy", config.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: config.WEB_ORIGIN }));
+  if (config.WEB_DIR) app.use(website(config.WEB_DIR));
   const readJson = express.json({ limit: "1mb" });
   app.use((req, res, next) => (isImportPath(req.path) ? next() : readJson(req, res, next)));
 

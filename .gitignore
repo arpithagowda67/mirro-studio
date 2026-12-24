@@ -8,3 +8,4 @@ dist/
 .tools/
 packages/db/src/generated/
 *.tsbuildinfo
+.neon

@@ -16,7 +16,7 @@ export const testSecret = "test-secret-that-is-at-least-32-characters";
 setDefaultAutoSelectFamilyAttemptTimeout(5_000);
 
 /** Settings for the server under test. The contest's test endpoints are off, as they are by default. */
-export type TestEnv = { ENABLE_EVAL_API?: string; EVAL_RATE_LIMIT?: string; TRUST_PROXY?: string };
+export type TestEnv = { ENABLE_EVAL_API?: string; EVAL_RATE_LIMIT?: string; TRUST_PROXY?: string; WEB_DIR?: string };
 
 /** Starts the real app on a free port against the test database. */
 export async function startApi(url = testUrl, authRateLimit = 10_000, live?: LiveOptions, env: TestEnv = {}) {

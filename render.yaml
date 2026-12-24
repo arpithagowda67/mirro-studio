@@ -1,0 +1,27 @@
+# Render's setup: one free app that serves the website, the API and the live connection.
+# The database is on Neon, in the same region.
+services:
+  - type: web
+    name: mirro-studio
+    runtime: node
+    plan: free
+    region: singapore
+    branch: feat/realtime-collaboration
+    # A push doesn't change the live app. Start each deployment on Render, best when nobody is editing.
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev && npm run db:generate && npm run build && npm run db:deploy
+    # Without npm in between, so that the server hears Render's stop signal and saves the last edits.
+    startCommand: cd apps/server && exec node --max-old-space-size=400 --import tsx src/index.ts
+    # Not /api/health: that asks the database, which would then never sleep and use up its free hours.
+    healthCheckPath: /favicon.svg
+    envVars:
+      - key: NODE_VERSION
+        value: 24.24.0
+      - key: DATABASE_URL # Neon's direct address, without "-pooler". Typed in on Render, never stored here
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEB_DIR
+        value: ../web/dist
+      - key: ENABLE_EVAL_API
+        value: "true"

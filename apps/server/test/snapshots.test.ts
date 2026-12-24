@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { pino } from "pino";
 import * as Y from "yjs";
-import { CLOSE, importObjects, type CanvasObject } from "@mirro/board";
+import { CLOSE, importObjects, readObjects, type CanvasObject } from "@mirro/board";
+import { loadBoard, saveSnapshot, UnknownEdits } from "../src/live/storage.ts";
 import { startApi, testUrl, type TestApi } from "./helpers.ts";
 import { boardInDatabase, change, connected, note, openTab, savedRows, setupBoard } from "./live-helpers.ts";
 
@@ -351,19 +353,30 @@ describe("when the database fails", () => {
   it("an edit saved by another server is never covered up by a snapshot that lacks it", async () => {
     const asha = await connected(api, t.boardId, t.editor);
     await editMany(asha, EVERY - 1);
-    const making = vi.spyOn(api.db, "$transaction");
     const other = await connected(await restarted(1000), t.boardId, t.owner);
     other.edit({ theirs: note("theirs") });
     await other.allSaved();
     asha.edit({ mine: note("mine") });
     await asha.allSaved();
-    // It tried, and noticed.
-    await expect.poll(() => making.mock.calls.length).toBeGreaterThanOrEqual(2);
-    await Promise.allSettled(making.mock.results.map(({ value }) => value));
-    expect(await countSnapshots()).toBe(0);
+    // Before saving, this server took in the other's edit, so the snapshot has both.
+    await expect.poll(countSnapshots).toBe(1);
+    const [snapshot] = await snapshots();
+    const alone = new Y.Doc();
+    Y.applyUpdate(alone, snapshot!.state.subarray(32));
+    expect(readObjects(alone)).toMatchObject({ theirs: {}, mine: {} });
     const everything = (await afterRestart()).objects;
     expect(everything).toHaveProperty("theirs");
     expect(everything).toHaveProperty("mine");
+  });
+
+  it("and if a server somehow doesn't know an edit, it can't make a snapshot", async () => {
+    const asha = await connected(api, t.boardId, t.editor);
+    await editMany(asha, 4);
+    const board = await loadBoard(api.db, t.boardId, pino({ level: "silent" }));
+    await expect(saveSnapshot(api.db, t.boardId, { ...board, tail: board.tail - 1 })).rejects.toThrow(UnknownEdits);
+    expect(await countSnapshots()).toBe(0);
+    await saveSnapshot(api.db, t.boardId, board);
+    expect(await countSnapshots()).toBe(1);
   });
 });
 

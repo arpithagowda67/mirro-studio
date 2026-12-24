@@ -49,6 +49,8 @@ export interface LiveOptions {
   joinTimeoutMs?: number;
   /** How often to look for lost connections and for access that changed outside this server. */
   checkEveryMs?: number;
+  /** How often to look for edits saved by another server, which only happens while a new version is deployed. */
+  syncEveryMs?: number;
   /** After how many saved edits a board gets a new snapshot. */
   snapshotEvery?: number;
 }
@@ -80,7 +82,7 @@ export interface BoardAccess {
 }
 
 /** The live connections of this server: who is connected to which board. */
-export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000, snapshotEvery = 500 }: LiveDeps) {
+export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000, syncEveryMs = 5_000, snapshotEvery = 500 }: LiveDeps) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
   const rooms = new Map<string, Room>();
   let closing = false;
@@ -177,6 +179,10 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
     void accessChanged({});
   }, checkEveryMs);
   checks.unref();
+  const syncs = setInterval(() => {
+    for (const room of rooms.values()) void room.sync();
+  }, syncEveryMs);
+  syncs.unref();
 
   const accessChanged: AccessChanged = async ({ boardId, userId }) => {
     const affected = boardId === undefined ? [...rooms.values()] : [rooms.get(boardId)];
@@ -220,22 +226,34 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
     sockets.handleUpgrade(req, stream, head, (socket) => sockets.emit("connection", socket, req));
   }
 
+  const dropAll = () => {
+    for (const socket of sockets.clients) socket.terminate();
+  };
+
   return {
     accessChanged,
     importBoard,
     boards,
-    attach: (server: Server) => void server.on("upgrade", upgrade),
+    attach: (server: Server) =>
+      void server.on("upgrade", (req, stream, head) => {
+        // Not listening any more means that the server is about to stop.
+        if (server.listening) upgrade(req, stream, head);
+        else stream.destroy();
+      }),
     /** Saves every update that has arrived and disconnects everyone. */
     async close() {
       closing = true;
       clearInterval(checks);
+      clearInterval(syncs);
       await Promise.all([...rooms.values()].map((room) => room.close(CLOSE.restarting)));
       for (const socket of sockets.clients) socket.close(CLOSE.restarting);
       // Give browsers a moment to answer, but don't let a dead one hold up the shutdown.
       const deadline = Date.now() + 1000;
       while (sockets.clients.size > 0 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 20));
-      for (const socket of sockets.clients) socket.terminate();
+      dropAll();
     },
+    /** Disconnects everyone at once, when `close` takes too long. Browsers send again what wasn't confirmed. */
+    dropAll,
   };
 }
 
