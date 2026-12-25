@@ -195,15 +195,37 @@ The page now connects, loads its details and prepares the board at the same time
 
 ## Screenshots
 
-> **Placeholders.** Add real images to the repository and replace the entries below.
+Taken on the [live site](https://mirro-studio.onrender.com) on 26 December 2026, with test users and made-up content.
 
-| Screenshot to add | What it should show |
-|---|---|
-| _[Screenshot 1: collaborative board]_ | Several people editing, with their cursors |
-| _[Screenshot 2: AI grouping]_ | A proposal under review in the AI panel |
-| _[Screenshot 3: text to diagram]_ | A generated diagram on the board |
-| _[Screenshot 4: version history]_ | An older version in the preview |
-| _[Screenshot 5: sharing]_ | Members, roles and share links |
+**Whiteboard**
+
+![Plant shop board with sticky notes and an order flow of shapes and arrows, in three frames](docs/screenshots/01-whiteboard.png)
+
+Sticky notes, shapes and arrows, arranged in frames.
+
+**Real-time collaboration**
+
+![The same board with the labelled cursors of three other people](docs/screenshots/02-live-collaboration.png)
+
+The editor's view while three others are on the board: the owner drags a note, the commenter has one selected, and the viewer's cursor is visible.
+
+**AI assistance**
+
+![AI panel with three proposed groups for twelve sticky notes](docs/screenshots/03-ai-grouping.png)
+
+Groups proposed by Gemini, under review. Nothing changes on the board until someone chooses "Apply to board".
+
+**Comments, mentions and notifications**
+
+![Comments panel for a selected note and an open list with one unread notification](docs/screenshots/04-comments-notifications.png)
+
+Comments on the selected note. The owner was mentioned with `@` and sees it under the bell.
+
+**Version history and restore**
+
+![Preview of an older version beside the list of saved versions](docs/screenshots/05-version-history.png)
+
+Preview of an earlier version. The current board stays unchanged until someone chooses "Restore this version".
 
 ## Technology stack
 
