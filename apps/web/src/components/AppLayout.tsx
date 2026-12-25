@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router";
 import { hasUnsavedEdits } from "../canvas/openBoards.ts";
 import { useSession } from "../lib/session.ts";
+import { NotificationBell } from "./NotificationBell.tsx";
 import { Avatar, Button, ErrorNote, Loading } from "./ui.tsx";
 
 /** Wraps every signed-in page; `full` gives the page the whole window below the header, and doesn't wait for `user`. The server still checks each request; this only decides what to show. */
@@ -33,6 +34,7 @@ export function AppLayout({ full = false }: { full?: boolean }) {
         </Link>
         {/* As high as with the user in it, so that the page doesn't move when they appear. */}
         <div className="flex min-h-10 items-center gap-2">
+          <NotificationBell key={token} />
           {user && (
             <Link to="/settings" className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-paper">
               <Avatar name={user.name} color={user.color} />

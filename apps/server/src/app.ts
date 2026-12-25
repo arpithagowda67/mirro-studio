@@ -7,6 +7,7 @@ import { requireAuth } from "./auth/middleware.ts";
 import { authRoutes } from "./auth/routes.ts";
 import type { TokenService } from "./auth/tokens.ts";
 import { aiRoutes } from "./boards/ai.ts";
+import { commentRoutes } from "./boards/comments.ts";
 import { evalObjectRoutes, evalSessionRoute } from "./boards/evaluation.ts";
 import { importRoutes, isImportPath } from "./boards/import.ts";
 import { boardRoutes } from "./boards/routes.ts";
@@ -15,6 +16,7 @@ import { versionRoutes } from "./boards/versions.ts";
 import type { Config } from "./config.ts";
 import { errorHandler, notFound } from "./errors.ts";
 import type { AccessChanged, BoardAccess, ImportBoard } from "./live/gateway.ts";
+import { notificationRoutes } from "./notifications.ts";
 import { website } from "./website.ts";
 import { workspaceRoutes } from "./workspaces/routes.ts";
 
@@ -60,6 +62,8 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   app.use("/api", sharingRoutes(db, accessChanged));
   app.use("/api", importRoutes(db, importBoard));
   app.use("/api", versionRoutes(db, boards));
+  app.use("/api", commentRoutes(db, boards));
+  app.use("/api", notificationRoutes(db));
   app.use("/api", aiRoutes({ db, boards, config, jobAdded }));
   if (config.ENABLE_EVAL_API) app.use("/api", evalObjectRoutes(db, boards));
 

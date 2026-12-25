@@ -10,7 +10,8 @@ const DOUBLE_TAP_MS = 400;
  * `from` is in world coordinates, so it stays on the same spot of the board if the view scrolls.
  */
 type Gesture =
-  | { kind: "pan" }
+  /** `tap` is where it started on screen, for people who may only look, until they really move the board. */
+  | { kind: "pan"; tap?: Point; objectId?: string }
   | { kind: "pinch" }
   | { kind: "marquee"; from: Point; base: string[]; dragged: boolean }
   | { kind: "move"; from: Point; tapped: string; originals: CanvasObject[]; dragged: boolean }
@@ -41,6 +42,8 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
     const s = store.getState();
     const from = toWorld(press.point, s.viewport);
     const tool = s.readOnly || s.spaceHeld || press.middleButton ? "hand" : s.tool;
+    // Someone who may only look has no other tool, but can still select what they want to comment on.
+    if (s.readOnly && !s.spaceHeld && !press.middleButton) return { kind: "pan", tap: press.point, objectId: press.objectId };
     if (tool === "hand") return { kind: "pan" };
     if (tool !== "select") {
       s.begin();
@@ -101,7 +104,9 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
 
   function finish(g: Gesture, point: Point, time: number) {
     const s = store.getState();
-    if (g.kind === "marquee") {
+    if (g.kind === "pan") {
+      if (g.tap) s.select(g.objectId ? [g.objectId] : []);
+    } else if (g.kind === "marquee") {
       store.setState({ marquee: null });
     } else if (g.kind === "move") {
       s.commit();
@@ -155,8 +160,10 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
       pointers.set(pointerId, point);
       lastPoint = point;
       const s = store.getState();
-      if (gesture?.kind === "pan") s.pan(point.x - previous.x, point.y - previous.y);
-      else if (gesture?.kind === "pinch") {
+      if (gesture?.kind === "pan") {
+        if (gesture.tap && Math.hypot(point.x - gesture.tap.x, point.y - gesture.tap.y) >= DRAG_THRESHOLD) gesture.tap = undefined;
+        s.pan(point.x - previous.x, point.y - previous.y);
+      } else if (gesture?.kind === "pinch") {
         const other = [...pointers].find(([id]) => id !== pointerId)?.[1];
         if (!other) return;
         const distance = (p: Point) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));

@@ -85,7 +85,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 
     $env:DATABASE_URL = "<the value of TEST_DATABASE_URL>"; .\mirro npm run db:deploy; Remove-Item Env:DATABASE_URL
 
-The tables for comments, mentions and notifications exist but are still unused.
+The tables for comments, mentions and notifications have existed since the first migration, so that feature needs no new one.
 
 ### Tests and checks
 
@@ -106,9 +106,9 @@ The tables for comments, mentions and notifications exist but are still unused.
 - [x] 3. Canvas
 - [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
 - [ ] 5. Snapshots (done, see below), version history (done, live since 25 Dec, `8c2bbb1`), offline storage, permanent removal of deleted objects
-- [ ] 6. Comments, mentions, notifications
+- [x] 6. Comments, mentions, notifications: built and tested locally on 26 Dec, **not deployed yet**
 - [x] 7. AI facilitator: live since 25 Dec (`57ba3a5`)
-- [ ] 8. Wider tests, 2,000-object performance (better, but opening is still above 2 s; the evaluation API is done, see below)
+- [ ] 8. Wider tests, 2,000-object performance (opening live: median 1.71 s, not guaranteed; panning is still slow; the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
 
@@ -254,7 +254,7 @@ at once, and how much the answers vary from run to run are untested with the rea
 
 ## Live on 25 Dec, version history
 
-`8c2bbb18e94a0a65cff9f94b1538bc47e30e1844` is live on Render, and `20261226000000_version_history` is applied on Neon.
+`8c2bbb18e94a0a65cff9f94b1538bc47e30e1844` went live on Render with version history, and `20261226000000_version_history` was applied on Neon. The newer commit below includes it.
 
 - Existing data: every earlier row of every table was unchanged after the deployment, and all 8 boards had identical objects.
 - Checked on the live site in headless Edge, on new test boards: saving, preview, restore with three people, going back, offline edits during a
@@ -269,16 +269,39 @@ at once, and how much the answers vary from run to run are untested with the rea
 | Save a version | 1.3 s | 2.0 s |
 | Restore that changes every object: answer | 1.2 to 1.5 s | 2.2 to 2.8 s |
 | The same, until four people have it | 1.6 to 1.7 s | 3.0 to 3.8 s |
-| Open the board in a new browser | 2.2 to 3.3 s | 3.1 to 5.3 s (median 3.7 s, return visit 3.2 s) |
+| Open the board in a new browser, before the faster opening below | 2.2 to 3.3 s | 3.1 to 5.3 s (median 3.7 s, return visit 3.2 s) |
 
 Highest memory seen: 171 of 512 MB. No errors in the log.
 
-## Opening boards faster (25 Dec, tested locally, not deployed)
+## Live on 25 Dec, opening boards faster
+
+`5dc318d4497c665cd270515e9517400af22c5f3b` is live on Render (`dep-dcnb6o6c6qcc73crfuj0`). It needed no migration.
 
 **Cause:** profile, board details, live connection, loading and sending ran one after another. Now they overlap, and a large board is sent
 compressed (584 → 138 KB for 2,000 notes). How it works: ARCHITECTURE.md, "Opening a board".
 
-**Local simulation, not Render:** median of 7 runs until the board is painted and usable. Delays as measured on the live site, server limited to
+**Measured on Render:** median of 7 visits until the board is painted and usable, with the same boards before and after the deployment, in
+headless Edge on one computer in India, with the server awake.
+
+| Objects | First visit, before → after | Return visit, before → after |
+|---|---|---|
+| 1 | 1.73 → 1.36 s | 1.15 → 0.85 s |
+| 500 | 2.60 → 1.44 s | 1.52 → 0.93 s |
+| 2,000 | 2.77 → **1.71 s** | 2.23 → **1.44 s** |
+
+**This is not a guarantee of less than 2 s.** With 2,000 objects, one of the seven first visits took 3.05 s; the others took 1.6 to 1.9 s.
+
+Also checked live after the deployment:
+
+- Website, health check, sign-up, signing in again, creating a board, drawing and reloading. The header doesn't move when the profile arrives.
+- Two browsers: cursors, selections, drag previews, typing, undo, redo and deleting.
+- Six live connections, signed in as two test accounts, made 360 edits to one board: all were saved, none was refused, and all six ended
+  with the same objects. An edit reached someone else in 0.2 s (median), at worst 0.3 s.
+- Version history and restore: all 9 checks passed, among them restoring with three people, offline edits, roles, phone size and automatic versions.
+- Existing data: no earlier row of any table was changed or removed, and all 23 earlier boards had identical objects. No errors in the log.
+- Not checked live: Firefox, Safari, real phones, and opening a board right after the server has slept.
+
+**Local simulation before the deployment:** median of 7 runs until the board is painted and usable. Delays as measured on the live site, server limited to
 about half a core.
 
 | Objects | First visit, before → after | Return visit, before → after |
@@ -287,8 +310,9 @@ about half a core.
 | 500 | 2.75 → 1.78 s | 2.04 → 1.39 s |
 | 2,000 | 3.90 → **2.62 s** | 3.49 → **2.25 s** |
 
-**The target of 2 s with 2,000 objects is not reached.** About 1 s of the rest is the browser's drawing. The speed on Render is unknown until it
-is deployed.
+The live site turned out faster than this simulation.
+
+Local checks before the deployment:
 
 - Tests: server 392, web 167, shared document 94, AI 30, all passed. 14 of them are new (`opening.test.ts`). Type checks and build pass.
 - In headless Edge, on the final version: all 63 earlier checks, 7 new ones for opening a board, and one that the page doesn't move when the
@@ -296,6 +320,19 @@ is deployed.
 - In an earlier full server run, two tests exceeded their 20 s limit ("keeps what it confirmed when the server process is killed", "repeated many
   times, keeps two snapshots"). They passed in two later full runs, but took 17 to 19 s in one of them, against 3 to 6 s in a run of just
   their two files. In a comparison the code of `8c2bbb1` also hit this limit once, in another test. So this comes from a busy computer, and it can happen again.
+
+## Verified on 26 Dec, comments, mentions and notifications (locally, not deployed)
+
+- Automated tests: server 415, web 177, shared document 94, AI 30, all passed. 33 of them are new (`comments.test.ts` in server and web). Type
+  checks and build pass. No earlier test was changed; the test helper for live connections learned the new message.
+- Server: all four roles, outsiders, a lost role and lost access, also while the comment is being saved; unknown and deleted objects and those
+  of another board; mentions of people without access; the same comment one after the other and six times at once; whose notifications are
+  whose, reading them, and hiding them after access is lost; live messages, and an older tab that must not get them.
+- To test "all or nothing", PostgreSQL itself refused to save one mention, and one notification. Nothing was left behind.
+- In headless Edge, 6 new checks: a commenter and an editor on one board (select, `@`, live arrival, bell, opening, read); a viewer; a deleted
+  object and undo; notifications from the dashboard; a lost answer and a lowered role; comments and history taking turns; two people at
+  phone size (375 × 700, simulated touch). 52 earlier checks for live editing, presence, opening, history, frames, AI and import passed again.
+- Not tested: the live site, Firefox, Safari, real phones, and boards with thousands of comments.
 
 ## Verified on 25 Dec, version history (locally, before the deployment)
 
@@ -373,6 +410,18 @@ automatic version during a deployment.
   store one, it stays in the tab, and the user is told and warned before closing it.
 - **Tabs from before this version** can't be told of a restore. The server takes away their right to edit at once, saves what they had already made,
   and makes them load the board again. They then show the notice for refused changes, although nothing was refused.
+
+## Comments, mentions and notifications (`apps/server/src/boards/comments.ts`, `apps/server/src/notifications.ts`)
+
+- **Not in the shared document:** undo and restores don't touch comments, and commenters can write them. How it works: ARCHITECTURE.md, section 5.
+- A comment belongs to the object selected at that moment; with none or several selected, to the board. With one selected, the panel shows only
+  its comments.
+- People are mentioned by an `@` and their full name, chosen from the list or typed. The panel says who will be notified. Among people with the
+  same name, only one chosen from the list is.
+- **On phones** the panel covers the lower part of the board. To select something under it, drag the board up first.
+- Left out on purpose: replies, resolving, editing, deleting, marks on the canvas, email. There is no rate limit for comments.
+- During a deployment two servers overlap for a moment. People on the one don't hear at once of comments made on the other, but see them when
+  they reconnect or open the panel again.
 
 ## Snapshots (`apps/server/src/live/storage.ts`)
 
@@ -635,11 +684,13 @@ Two people who apply the same result at the same moment both add it. The limit p
 |---|---|---|---|---|
 | Open the board, follow live, show a cursor and selection | yes | yes | yes | yes |
 | Add, change, move and delete objects; undo; import an old copy; rename the board | | | yes | yes |
+| Read comments, be mentioned | yes | yes | yes | yes |
+| Write comments and mention others | | yes | yes | yes |
 | See earlier versions of the board | | yes | yes | yes |
 | Save and restore versions | | | yes | yes |
 | Manage members and share links, delete saved versions, delete the board | | | | yes |
 
-- Besides versions and AI summaries, a commenter can do the same as a viewer until comments arrive in phase 6.
+- Commenters add comments, versions and AI summaries to what a viewer can do. They can't change the board itself.
 - Viewers can't see versions, because those may show what was removed on purpose.
 - The role on a board is: workspace owner first, then the role on the board, then the role in the workspace.
 - The app hides what a role can't do, but the server decides, for every request and every edit.
@@ -665,6 +716,9 @@ Two people who apply the same result at the same moment both add it. The limit p
 | GET `/boards/:id/versions`, `.../versions/:versionId` | commenter |
 | POST `/boards/:id/versions` (`{id, name?}`), `.../versions/:versionId/restore` (`{restoreId}`) | editor |
 | DELETE `/boards/:id/versions/:versionId` (only those saved by hand) | owner |
+| GET `/boards/:id/comments` | viewer |
+| POST `/boards/:id/comments` (`{id, body, objectId?, mentions?}`) | commenter |
+| GET `/notifications`; POST `/notifications/read` (`{ids?}`) | yourself |
 | PATCH `/boards/:id` | editor |
 | DELETE `/boards/:id` | owner |
 | POST `/boards/:id/members`; PATCH, DELETE `.../members/:userId` | owner |
@@ -683,7 +737,7 @@ Two people who apply the same result at the same moment both add it. The limit p
 
 ## Not built yet
 
-- Comments, mentions and notifications.
+- Replies, resolving, editing and deleting comments.
 - Offline editing that survives closing the tab. Editing during a lost connection works only while the tab stays open.
 - Arrows don't stay attached to shapes.
 - Saved objects of a type this version doesn't know are kept but not shown.

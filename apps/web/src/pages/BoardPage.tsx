@@ -1,8 +1,8 @@
-import { History, Pencil, Share2, Trash2 } from "lucide-react";
+import { History, MessageSquare, Pencil, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { CopyText } from "../canvas/BoardNotices.tsx";
-import { BoardCanvas } from "../canvas/BoardCanvas.tsx";
+import { BoardCanvas, type Panels } from "../canvas/BoardCanvas.tsx";
 import { readOldCopy } from "../canvas/oldCopy.ts";
 import { getLiveBoard, holdLiveBoard, isBoardId } from "../canvas/openBoards.ts";
 import { forgetReports, hasReports, storedText } from "../canvas/recovery.ts";
@@ -28,8 +28,19 @@ export function BoardPage() {
   const userId = useSession((s) => s.token && userIdOf(s.token));
   const { lastData: loaded, error, reload } = useLoad<{ board: Board }>(path);
   const [dialog, setDialog] = useState<"rename" | "delete" | "share" | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [panel, setPanel] = useState<Panels["open"]>(null);
+  const [goTo, setGoTo] = useState<string | null>(null);
   const deletion = useSubmit();
+
+  // A notification leads here, perhaps while the board is open already.
+  const { state: asked, key: visit } = useLocation();
+  useEffect(() => {
+    const comment = (asked as { comment?: string } | null)?.comment;
+    if (!comment) return;
+    setPanel("comments");
+    setGoTo(comment);
+  }, [asked, visit]);
+  const onArrived = useCallback(() => setGoTo(null), []);
 
   // Connect while the details are still on their way. One after the other takes twice as long.
   const failed = error !== undefined && !loaded;
@@ -79,8 +90,11 @@ export function BoardPage() {
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
+          <Button variant="secondary" className={compact} aria-label="Comments" aria-pressed={panel === "comments"} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+            <MessageSquare size={16} aria-hidden /> <span className="hidden sm:inline">Comments</span>
+          </Button>
           {canSeeHistory(board.role) && (
-            <Button variant="secondary" className={compact} aria-label="History" aria-pressed={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>
+            <Button variant="secondary" className={compact} aria-label="History" aria-pressed={panel === "history"} onClick={() => setPanel(panel === "history" ? null : "history")}>
               <History size={16} aria-hidden /> <span className="hidden sm:inline">History</span>
             </Button>
           )}
@@ -113,7 +127,7 @@ export function BoardPage() {
       )}
 
       <div className="min-h-0 flex-1">
-        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} history={{ open: historyOpen, setOpen: setHistoryOpen }} />
+        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} panels={{ open: panel, setOpen: setPanel, goTo, onArrived }} />
       </div>
 
       {dialog === "share" && isOwner && (

@@ -20,6 +20,8 @@ import { addVersion, KEEP, latestRestore, loadHistory, momentInSteps, momentOf, 
 export interface Connection extends LiveUser, Participant {
   /** Whether it can be told about a restore. Tabs opened before that existed can't. */
   readonly hearsRestores: boolean;
+  /** The same for new comments. */
+  readonly hearsComments: boolean;
   /** Whether it can take the board compressed when it joins. */
   readonly unzips: boolean;
   send(message: ServerMessage | Uint8Array): void;
@@ -317,6 +319,13 @@ export class Room {
     const member = this.#present.get(from);
     if (!member) return;
     this.#presence.update(from, drag && hasRole(member.role, "EDITOR") ? { ...change, drag } : change);
+  }
+
+  /** Says only that there is something new. Browsers get it through the API, which checks what they may see. */
+  commentsChanged(): void {
+    for (const connection of this.#present.keys()) {
+      if (connection.hearsComments) connection.send({ type: "comments" });
+    }
   }
 
   /** Shows people here what another server has saved. */

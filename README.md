@@ -24,12 +24,12 @@ Built for the Accio India AI Open 2026, Round 2 (Full Stack Developer – Scale)
 
 ## Project status
 
-As of 25 December 2026:
+As of 26 December 2026:
 
 | Status | What | Where |
 |---|---|---|
-| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore | Branch `feat/realtime-collaboration`, and the live demo, which runs commit `8c2bbb1` |
-| **Implemented, not deployed yet** | Faster opening of boards, see [Opening a board](#opening-a-board) | Tested locally. **The live demo doesn't have it** |
+| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board) | Branch `feat/realtime-collaboration`, and the live demo, which runs commit `5dc318d` |
+| **Implemented, not deployed yet** | [Comments, mentions and notifications](#comments-mentions-and-notifications) | Tested locally. **The live demo doesn't have them** |
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
 The public `main` branch holds a much earlier version, without the canvas, collaboration or AI.
@@ -72,6 +72,16 @@ Everything in this section is implemented. All of it is deployed, except [versio
 - Four roles: owner, editor, commenter and viewer, per workspace or per board
 - Share links that give a chosen role (never owner) and can be revoked
 
+### Comments, mentions and notifications
+
+> **Tested locally, not deployed yet.**
+
+- Comments on the selected object, or on the whole board if nothing is selected. Everyone with the board open sees them at once
+- `@` mentions of people who can open the board, with a list to choose from
+- A bell on every page shows who mentioned you, with the number of unread notifications. Clicking one opens the board at that comment and marks it as read
+- Viewers can read comments but not write them. Commenters and viewers can select an object with a click, without being able to change it
+- When an object is deleted, its comments stay, marked "Object deleted"
+
 ### Version history
 
 > **Live** in the demo since 25 December 2026, and checked there with test boards.
@@ -98,14 +108,17 @@ Optional endpoints for automated tests create a test board with one user per rol
 
 ### Opening a board
 
-Time until a board with 2,000 objects is on screen. The two rows were measured in different ways, so they can't be compared with each other.
+Time until a board is on screen and usable, measured on the live demo on 25 December 2026, before and after the faster opening was deployed (`8c2bbb1` → `5dc318d`). Each value is the median of seven visits.
 
-| Where | First visit | Return visit |
+| Objects | First visit | Return visit |
 |---|---|---|
-| **Live demo**, commit `8c2bbb1`, measured on Render | about 3.7 s | about 3.2 s |
-| **Local simulation** of Render's network and CPU: that commit → the version that is not deployed yet | 3.9 → 2.6 s | 3.5 → 2.3 s |
+| 1 | 1.73 → 1.36 s | 1.15 → 0.85 s |
+| 500 | 2.60 → 1.44 s | 1.52 → 0.93 s |
+| 2,000 | 2.77 → **1.71 s** | 2.23 → **1.44 s** |
 
-The newer version connects, loads the page's details and prepares the board at the same time instead of one after another, and sends large boards compressed. **It is still above 2 seconds.** Its speed on Render has not been measured. Details: [ARCHITECTURE.md](ARCHITECTURE.md#opening-a-board).
+**These are measurements, not a guarantee.** They come from one computer in India, in headless Edge, while the free server was awake. With 2,000 objects, six of the seven first visits took 1.6 to 1.9 s and one took **3.05 s**. A slower connection or device takes longer, and so does the first visit after the server has slept.
+
+The page now connects, loads its details and prepares the board at the same time instead of one after another, and large boards are sent compressed. Details: [ARCHITECTURE.md](ARCHITECTURE.md#opening-a-board).
 
 ## Known limitations
 
@@ -113,12 +126,13 @@ The newer version connects, loads the page's details and prepares the board at t
 |---|---|
 | Version restore | At most **3,000 objects**, counting the different objects of the board and the version together. Larger restores are refused before anything changes |
 | Offline edits | They are kept in the open tab only. **Closing or reloading the tab before it reconnects loses them.** The browser warns first |
-| Commenters | Comments, mentions and notifications are **not built**. Besides seeing versions and asking for AI summaries, a commenter can do the same as a viewer |
+| Comments | They can't be edited, deleted, answered in a thread or marked as resolved. The latest 500 of a board are shown. There are no marks on the canvas, and no emails |
+| Notifications | Only for mentions. They arrive at once on the board they are about, elsewhere within about 30 seconds while the tab is visible. The latest 50 are shown |
 | Arrows | They are not attached to shapes. Moving a shape does not move its arrows |
 | Deleted objects | They are hidden, but their content stays in the shared document that board members receive. A board's stored data does not shrink |
 | Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
 | Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
-| Opening large boards | A board with 2,000 objects takes **longer than the 2 seconds we aim for**, both live and in the faster version that is not deployed yet. See [Opening a board](#opening-a-board) |
+| Opening large boards | A board with 2,000 objects usually opens in less than the 2 seconds we aim for, but **this is not guaranteed**: one of seven measured first visits took 3.05 s. See [Opening a board](#opening-a-board) |
 | Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning was slow (about 7 frames per second in the last measurement) |
 | Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
 | Scale | One server process holds the live connections. Running several permanently is not supported |
@@ -195,8 +209,6 @@ npm run db:generate
 ```
 
 `db:generate` creates the Prisma client. It needs no database.
-
-This branch also has version history, which the live demo doesn't have yet.
 
 ### 3. Set up the database
 
@@ -314,13 +326,13 @@ The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No t
 |---|---|---|
 | `npm test -w @mirro/board` | Shared document, undo and delete rules, restore, AI proposals as edits | no |
 | `npm test -w @mirro/ai` | Checks of AI answers, diagram layout, labels, and the Gemini client against a local stand-in | no |
-| `npm test -w @mirro/server` | Sign-in, roles, sharing, live connections, forged edits, saving, snapshots, version history, evaluation API, AI jobs, shutdown | yes |
+| `npm test -w @mirro/server` | Sign-in, roles, sharing, live connections, forged edits, saving, snapshots, version history, comments and notifications, evaluation API, AI jobs, shutdown | yes |
 | `npm test -w @mirro/web` | Canvas logic, and the browser's collaboration code against a real server | yes |
 | `npm test -w @mirro/web -- six-users` | Six people on one board | yes |
 | `npm run typecheck` | Types in all workspaces | no |
 | `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
 
-In the last full run (25 December 2026, locally on Windows) all 683 tests passed with Node 24.24.0: 392 server, 167 web, 94 board and 30 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in an earlier run that day, two did. Run the workspaces one after another, with little else open.
+In the last full run (26 December 2026, locally on Windows) all 716 tests passed with Node 24.24.0: 415 server, 177 web, 94 board and 30 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Run the workspaces one after another, with little else open.
 
 With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
@@ -328,7 +340,7 @@ Browser checks in Microsoft Edge were run with separate scripts that are not par
 
 ## Deployment
 
-The demo runs commit `8c2bbb1` on two free services in Singapore.
+The demo runs commit `5dc318d` on two free services in Singapore.
 
 | Service | Runs | Setup |
 |---|---|---|
@@ -359,7 +371,8 @@ The website hides what a role cannot do, but **the server decides**, for every r
 
 | | Viewer | Commenter | Editor | Owner |
 |---|:-:|:-:|:-:|:-:|
-| Open a board, follow live, show a cursor | ✓ | ✓ | ✓ | ✓ |
+| Open a board, follow live, show a cursor, read comments, be mentioned | ✓ | ✓ | ✓ | ✓ |
+| Write comments, mention others | | ✓ | ✓ | ✓ |
 | See versions, ask for an AI summary | | ✓ | ✓ | ✓ |
 | Edit objects, undo, rename the board, ask for groups and diagrams | | | ✓ | ✓ |
 | Save and restore versions | | | ✓ | ✓ |
@@ -367,6 +380,7 @@ The website hides what a role cannot do, but **the server decides**, for every r
 
 - **Roles are read from the database** for every request and every saved batch of edits, never from the token. A lowered role takes effect on boards that are already open.
 - **No edits in someone else's name:** the server records which user each editing session belongs to and refuses edits that act for another.
+- **Comments and notifications:** only people who can open the board can be mentioned. Everyone sees only their own notifications, and none about boards they can no longer open.
 - **Passwords** are stored as scrypt hashes. Changing a password ends all other sign-ins.
 - **Rate limits** protect sign-in, registration, evaluation boards and AI requests.
 - **The Gemini key stays on the server.** It is never sent to the browser or written to the logs. Board text is sent to Gemini as data, separate from the instructions, and every answer is checked before it can become a proposal.
@@ -377,7 +391,7 @@ The website hides what a role cannot do, but **the server decides**, for every r
 
 None of this is built yet:
 
-- Comments, mentions and notifications. The database tables exist, but nothing uses them
+- Replies, resolving, editing and deleting comments
 - Storing unsent edits, so that they survive closing the tab
 - Dropping only the refused edit instead of all unsaved ones
 - Permanent removal of deleted objects

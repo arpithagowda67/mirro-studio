@@ -5,6 +5,8 @@ import { canSeeHistory, type Role } from "../lib/roles.ts";
 import { AiAssistant } from "./AiPanel.tsx";
 import { BoardEnded, BoardNotices, LiveStatus } from "./BoardNotices.tsx";
 import { byStackingOrder } from "./changes.ts";
+import { commentNews } from "./comments.ts";
+import { CommentsPanel } from "./CommentsPanel.tsx";
 import { connectCanvas, createLiveCanvas } from "./connectCanvas.ts";
 import { boundsOf, overlaps } from "./geometry.ts";
 import { HistoryPanel, useVersion, VersionBar } from "./HistoryPanel.tsx";
@@ -30,17 +32,20 @@ interface BoardCanvasProps {
   userId: string;
   /** Called when the role on the live board is known, and whenever it changes. */
   onRole(role: Role): void;
-  history: HistoryState;
+  panels: Panels;
 }
 
-/** Whether the version history is open. The button for it is outside the canvas. */
-interface HistoryState {
-  open: boolean;
-  setOpen(open: boolean): void;
+/** What is open beside the canvas. The buttons for it are outside of it. */
+export interface Panels {
+  open: "history" | "comments" | null;
+  setOpen(open: Panels["open"]): void;
+  /** The comment to go to once the comments are there. */
+  goTo: string | null;
+  onArrived(): void;
 }
 
 /** The whiteboard for one board. Give it a new `key` when the board or the user changes. */
-export function BoardCanvas({ boardId, userId, onRole, history }: BoardCanvasProps) {
+export function BoardCanvas({ boardId, userId, onRole, panels }: BoardCanvasProps) {
   const [live] = useState(() => getLiveBoard(userId, boardId));
   useEffect(() => holdLiveBoard(live), [live]);
   const { loaded, ended, role } = useStore(live.state);
@@ -50,7 +55,7 @@ export function BoardCanvas({ boardId, userId, onRole, history }: BoardCanvasPro
 
   if (ended) return <BoardEnded live={live} ended={ended} />;
   if (!loaded) return <LoadingBoard />;
-  return <Canvas live={live} boardId={boardId} storageKey={boardKey(userId, boardId)} history={history} />;
+  return <Canvas live={live} boardId={boardId} userId={userId} storageKey={boardKey(userId, boardId)} panels={panels} />;
 }
 
 function LoadingBoard() {
@@ -69,23 +74,31 @@ function LoadingBoard() {
 interface CanvasProps {
   live: LiveBoard;
   boardId: string;
+  userId: string;
   storageKey: string;
-  history: HistoryState;
+  panels: Panels;
 }
 
-function Canvas({ live, boardId, storageKey, history }: CanvasProps) {
+function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
   const [store] = useState(() => createLiveCanvas(live));
   useEffect(() => connectCanvas(store, live), [store, live]);
   const readOnly = useStore(store, (s) => s.readOnly);
   const role = useStore(live.state, (s) => s.role);
   const [shownId, setShownId] = useState<string | null>(null);
   const reader = canSeeHistory(role) ? role : null;
-  const historyOpen = history.open && reader !== null;
+  const historyOpen = panels.open === "history" && reader !== null;
+  const commentsOpen = panels.open === "comments";
   const versionId = historyOpen ? shownId : null;
   // Opening the history again starts with the board, not with what was looked at last time.
   useEffect(() => {
-    if (!history.open) setShownId(null);
-  }, [history.open]);
+    if (panels.open !== "history") setShownId(null);
+  }, [panels.open]);
+  useEffect(
+    () => live.state.subscribe((now, before) => {
+      if (now.commentNews !== before.commentNews) commentNews.setState((n) => n + 1, true);
+    }),
+    [live],
+  );
   function showVersion(id: string | null) {
     // Finish what is being typed or dragged, and stop pointing at things for the others.
     store.getState().finishEdit();
@@ -93,7 +106,7 @@ function Canvas({ live, boardId, storageKey, history }: CanvasProps) {
     store.getState().select([]);
     store.setState({ pointer: null });
     setShownId(id);
-    if (id) history.setOpen(true);
+    if (id) panels.setOpen("history");
   }
 
   return (
@@ -116,8 +129,8 @@ function Canvas({ live, boardId, storageKey, history }: CanvasProps) {
             {!readOnly && <Toolbar />}
             <ZoomControls />
             <LiveStatus live={live} />
-            {/* Next to the open history, not under it. */}
-            <div className={historyOpen ? "sm:absolute sm:inset-y-0 sm:right-[20.5rem] sm:left-0 pointer-events-none" : "contents"}>
+            {/* Next to the open panel, not under it. */}
+            <div className={historyOpen || commentsOpen ? "sm:absolute sm:inset-y-0 sm:right-[20.5rem] sm:left-0 pointer-events-none" : "contents"}>
               <BoardNotices live={live} boardId={boardId} storageKey={storageKey} onShowVersion={reader ? showVersion : undefined} />
             </div>
           </>
@@ -131,8 +144,18 @@ function Canvas({ live, boardId, storageKey, history }: CanvasProps) {
             onShow={showVersion}
             onClose={() => {
               showVersion(null);
-              history.setOpen(false);
+              panels.setOpen(null);
             }}
+          />
+        ) : commentsOpen ? (
+          <CommentsPanel
+            boardId={boardId}
+            userId={userId}
+            role={role}
+            live={live}
+            goTo={panels.goTo}
+            onArrived={panels.onArrived}
+            onClose={() => panels.setOpen(null)}
           />
         ) : (
           <AiAssistant boardId={boardId} role={role} />

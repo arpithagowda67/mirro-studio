@@ -30,6 +30,7 @@ const joinMessage = z.object({
   boardId: z.uuid(),
   vector: z.base64(),
   hearsRestores: z.boolean().optional(),
+  hearsComments: z.boolean().optional(),
   unzips: z.boolean().optional(),
 }) satisfies z.ZodType<JoinMessage>;
 
@@ -93,6 +94,8 @@ export interface BoardAccess {
   saveVersion(boardId: string, by: Requester, id: string, name?: string): Promise<void>;
   /** Restores a version. Everything happens or nothing. Repeating it with the same ID does nothing. */
   restore(boardId: string, by: Requester, id: string, version: RestoreSource): Promise<RestoreAnswer>;
+  /** Tells everyone who has the board open that there is a new comment. */
+  commentsChanged(boardId: string): void;
 }
 
 /** The live connections of this server: who is connected to which board. */
@@ -117,7 +120,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   async function join(socket: WebSocket, message: string) {
     const parsed = joinMessage.safeParse(parseJson(message));
     if (!parsed.success) return socket.close(CLOSE.badMessage);
-    const { token, boardId, vector, hearsRestores = false, unzips = false } = parsed.data;
+    const { token, boardId, vector, hearsRestores = false, hearsComments = false, unzips = false } = parsed.data;
     // Edits have to wait for `joined`. Ignoring early ones would lose them without anyone noticing.
     const tooEarly = () => socket.close(CLOSE.badMessage);
     socket.on("message", tooEarly);
@@ -134,6 +137,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
       tokenVersion: user.tokenVersion,
       expiresAt: expiryOf(token),
       hearsRestores,
+      hearsComments,
       unzips,
       isOpen: () => socket.readyState === socket.OPEN,
       isBehind: () => socket.bufferedAmount > MAX_BEHIND,
@@ -234,6 +238,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
     read: (boardId, by, show) => useRoom(boardId, (room) => room.read(by, show)),
     edit: (boardId, by, make) => useRoom(boardId, (room) => room.edit(by, make)),
     saveVersion: (boardId, by, id, name) => useRoom(boardId, (room) => room.saveVersion(by, id, name)),
+    commentsChanged: (boardId) => rooms.get(boardId)?.commentsChanged(),
     // Only one try. A second one would keep everyone waiting again, most likely for nothing.
     async restore(boardId, by, id, version) {
       if (closing) throw new HttpError(503, "The server is restarting. Nothing was restored. Please try again.");

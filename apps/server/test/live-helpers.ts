@@ -75,7 +75,7 @@ export function closeCode(api: TestApi, ...messages: (string | Uint8Array)[]): P
  *
  * With `hearsRestores: false` it is like a tab that was opened before restores existed.
  */
-export function openTab(boardId: string, token: string, hearsRestores = true) {
+export function openTab(boardId: string, token: string, hearsRestores = true, hearsComments = true) {
   const doc = new Y.Doc();
   const history = createHistory(doc);
   let socket: WebSocket | undefined;
@@ -88,6 +88,7 @@ export function openTab(boardId: string, token: string, hearsRestores = true) {
     closedWith: undefined as number | undefined,
     people: [] as Person[],
     peopleMessages: 0,
+    commentMessages: 0,
     /** What the server told about restores: when joining, and while connected. */
     joinedRestored: undefined as Restored | null | undefined,
     restores: [] as Restored[],
@@ -110,13 +111,14 @@ export function openTab(boardId: string, token: string, hearsRestores = true) {
         tab.sent = tab.saved = 0;
         tab.people = [];
         current.on("open", () =>
-          current.send(JSON.stringify({ type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), ...(hearsRestores && { hearsRestores }) })),
+          current.send(JSON.stringify({ type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), ...(hearsRestores && { hearsRestores }), ...(hearsComments && { hearsComments }) })),
         );
         current.on("message", (data: Buffer, isBinary) => {
           if (isBinary) return Y.applyUpdate(doc, data, "server");
           const message = JSON.parse(data.toString()) as ServerMessage;
           if (message.type === "saved") tab.saved = message.count;
           else if (message.type === "people" && ++tab.peopleMessages) tab.people = updatePeople(tab.people, message);
+          else if (message.type === "comments") tab.commentMessages++;
           else if (message.type === "restored") tab.restores.push(message);
           else if (message.type !== "people") tab.role = message.role;
           if (message.type !== "joined") return;

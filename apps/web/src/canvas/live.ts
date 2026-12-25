@@ -39,6 +39,8 @@ export interface LiveState {
   refusal: Refusal | null;
   /** The board was restored to an earlier version while this was open. */
   restored: Restored | null;
+  /** Goes up whenever the server says that there is a new comment. */
+  commentNews: number;
   /** Set when reconnecting makes no sense. */
   ended: "signedOut" | "noAccess" | "broken" | null;
 }
@@ -62,7 +64,7 @@ export interface LiveBoardOptions {
  */
 export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETRY_MS, silenceMs = SILENCE_MS }: LiveBoardOptions) {
   const state = createStore<LiveState>(() => ({
-    loaded: false, connected: false, role: null, editable: false, unsaved: false, refusal: null, restored: null, ended: null,
+    loaded: false, connected: false, role: null, editable: false, unsaved: false, refusal: null, restored: null, commentNews: 0, ended: null,
   }));
   /** The others on the board. Nobody while disconnected, because then nothing is known about them. */
   const people = createStore<readonly Person[]>(() => []);
@@ -164,7 +166,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     silenceTimer = setTimeout(lose, silenceMs);
     current.onopen = () => {
       const join: JoinMessage = {
-        type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true,
+        type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true, hearsComments: true,
         unzips: typeof DecompressionStream === "function",
       };
       current.send(JSON.stringify(join));
@@ -227,6 +229,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
       return people.setState(updatePeople(people.getState(), message.all, message.here, message.left), true);
     }
     if (message.type === "restored") return hearRestore(message);
+    if (message.type === "comments") return state.setState((s) => ({ commentNews: s.commentNews + 1 }));
     const { role } = message;
     if (message.type === "role") return setRole(role);
     if (message.restored !== undefined) hearRestore(message.restored);

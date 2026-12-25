@@ -2,12 +2,12 @@
 
 This document describes how Mirro works and why. For features and setup, see [README.md](README.md).
 
-It describes the code on the branch `feat/realtime-collaboration` as of 25 December 2026. Not all of it is deployed yet:
+It describes the code on the branch `feat/realtime-collaboration` as of 26 December 2026:
 
 | Status | Parts |
 |---|---|
-| **Implemented and deployed** | Everything except the parts below, including version history and restore: the live demo runs commit `8c2bbb1` |
-| **Implemented and tested locally**, not deployed yet | Faster [opening of a board](#opening-a-board): connecting early, loading in advance and compressing, with the tests for it |
+| **Implemented and deployed** | Everything except the parts below, including version history and restore and the faster [opening of a board](#opening-a-board): the live demo runs commit `5dc318d` |
+| **Implemented and tested locally**, not deployed yet | [Comments, mentions and notifications](#comments-mentions-and-notifications) |
 | **Planned or limited** | [Section 16](#16-limitations-and-future-improvements) |
 
 ## Contents
@@ -111,13 +111,14 @@ The app uses React with React Router. Pages cover sign-in, the dashboard, worksp
 | Module in `apps/web/src/canvas` | Responsibility |
 |---|---|
 | `live.ts` | One live board: Yjs document, WebSocket, reconnecting, unsaved and refused edits |
-| `openEarly.ts` | Starts connecting before the rest of the app (not deployed yet) |
+| `openEarly.ts` | Starts connecting before the rest of the app |
 | `openBoards.ts` | Keeps a board connected after its page is left, until everything is saved |
 | `store.ts` | Zustand store: objects, selection, tool, viewport and the change in progress |
 | `connectCanvas.ts` | Connects the store to a live board |
 | `presence.ts` | Sends and receives cursors, selections and drags |
 | `gestures.ts`, `useGestures.ts`, `useShortcuts.ts` | Pointer and keyboard input |
 | `versions.ts`, `HistoryPanel.tsx` | Version list, preview and restore |
+| `comments.ts`, `CommentsPanel.tsx` | Comments and the names after an @. The bell is `components/NotificationBell.tsx` |
 | `recovery.ts` | Unsaved changes that a restore replaced |
 | `ai.ts`, `AiPanel.tsx` | AI requests, review, applying and undoing |
 
@@ -135,9 +136,9 @@ A drag is shown locally while it lasts and written to the document once, when it
 
 ### Opening a board
 
-> **Implemented and tested locally, not deployed yet.** In the live demo these steps still run one after another.
+> **Live** since 25 December 2026, with commit `5dc318d`.
 
-In commit `8c2bbb1`, each step waits for the one before: page → profile → board details → live connection → loading the board → sending it uncompressed. On Render, setting up the live connection alone takes about half a second. The new version overlaps the steps:
+Until commit `8c2bbb1`, each step waited for the one before: page → profile → board details → live connection → loading the board → sending it uncompressed. On Render, setting up the live connection alone takes about half a second. Now the steps overlap:
 
 ```mermaid
 sequenceDiagram
@@ -161,15 +162,17 @@ sequenceDiagram
 - **Compression:** only the first message with the board is compressed with gzip, from 16 KB, and only if the browser says it can unpack it. 2,000 short notes shrink from 584 to about 138 KB. Live edits are sent as before. Messages that arrive while the browser unpacks wait their turn, and a damaged one leads to a new connection.
 - **Less repeated work:** on the first delivery, the browser no longer encodes the board again for a listener that ignores it, and reads each object once instead of twice.
 
-**Local simulation, not measured on Render:** median time until the board is painted and usable, with the delays measured on the live site and the server limited to about half a CPU core, which came closest to the live numbers. Seven runs each, with sticky notes, in headless Edge on one computer.
+**Measured on the live service:** median time of seven visits until every object is painted and the page responds, before and after the deployment (`8c2bbb1` → `5dc318d`). Same boards of sticky notes, in headless Edge on one computer in India, with the server awake.
 
 | Objects | First visit, before → after | Return visit, before → after |
 |---|---|---|
-| 1 | 1.98 → 1.27 s | 1.37 → 0.95 s |
-| 500 | 2.75 → 1.78 s | 2.04 → 1.39 s |
-| 2,000 | 3.90 → 2.62 s | 3.49 → 2.25 s |
+| 1 | 1.73 → 1.36 s | 1.15 → 0.85 s |
+| 500 | 2.60 → 1.44 s | 1.52 → 0.93 s |
+| 2,000 | 2.77 → **1.71 s** | 2.23 → **1.44 s** |
 
-**2,000 objects are still above the target of 2 seconds.** About one second of what remains is the browser unpacking, laying out and painting them. The rest is mostly the network.
+From the open connection to the arrival of the board, 2,000 objects took 624 → 464 ms on first visits and 607 → 491 ms on return visits. The answer with the board's details did not get faster (128 → 148 ms, within the usual variation).
+
+**The target of 2 seconds with 2,000 objects is met by the medians, not guaranteed.** One of the seven first visits took 3.05 s, the others 1.6 to 1.9 s. Network, device and a server that has to wake up can all add time.
 
 ## 5. Backend API
 
@@ -202,10 +205,47 @@ The role is the lowest one that is allowed.
 | `GET /api/boards/:id/versions`, `GET …/versions/:versionId` | commenter |
 | `POST /api/boards/:id/versions`, `POST …/versions/:versionId/restore` | editor |
 | `DELETE /api/boards/:id/versions/:versionId` | owner; only versions saved by hand |
+| `GET /api/boards/:id/comments` | viewer |
+| `POST /api/boards/:id/comments` | commenter |
+| `GET /api/notifications`, `POST /api/notifications/read` | signed in; only the user's own |
 | `GET /api/boards/:id/ai/jobs`, `GET …/ai/jobs/:jobId` | viewer |
 | `POST /api/boards/:id/ai/jobs` | commenter for a summary, otherwise editor |
 
 `import` takes over boards from an early version of the app that kept them only in the browser. It never happens without the user's confirmation. The endpoints of [section 12](#12-evaluation-api) are added only if they are turned on.
+
+### Comments, mentions and notifications
+
+> **Implemented and tested locally, not deployed yet.** It needs no migration, because its tables have existed since the first one.
+
+Comments are rows in PostgreSQL, **not part of the shared document**. So undo and restoring a version don't touch them, and people who may not edit can still write them (`apps/server/src/boards/comments.ts`, `apps/server/src/notifications.ts`).
+
+```mermaid
+sequenceDiagram
+  participant A as Author
+  participant S as Server
+  participant O as Others on the board
+  A->>S: POST comments (id, objectId, body, mentions)
+  S->>S: check the role, and that the object is on the board
+  S->>S: one transaction: lock and check access, save comment, mentions and notifications
+  S-->>A: 201 with the comment
+  S-->>O: "comments" (nothing else in it)
+  O->>S: GET comments, GET notifications
+```
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /api/boards/:id/comments` | – | The latest 500, oldest first |
+| `POST /api/boards/:id/comments` | `id` (UUID chosen by the browser), `body` (up to 2,000 characters), `objectId` and `mentions` (up to 20 user IDs), both optional | `201`; `200` if this comment already exists |
+| `GET /api/notifications` | – | The latest 50 and the number of unread ones |
+| `POST /api/notifications/read` | `ids`, or nothing for all of them | `204` |
+
+- **All or nothing:** the access of the author and of everyone mentioned is locked and checked in the transaction that saves. If one of them can't open the board, the answer is `422` and nothing is posted.
+- **Repeating is safe:** the same `id` again returns the comment that exists. With someone else's `id` the answer is `409`.
+- **Objects:** an object that isn't on this board, or was deleted, gives `404`. Later deletion keeps the comment; the browser then shows "Object deleted".
+- **Live:** the message says only that there is something new. What it is comes through the API, which checks access. Tabs opened before this existed don't announce `hearsComments` when they join and are not told, because they would mistake the message for another one.
+- **Notifications** are made for mentions only, never for the author. Those of a board that the user can't open are neither listed, counted nor marked as read.
+- **The bell** asks when the open board hears of a comment, when a tab becomes visible, and every 30 seconds while it is visible. A visible tab therefore keeps the free server and its database awake.
+- **Selecting:** people who may not edit have only the hand tool. A click without a drag selects an object for them; everything that would change it is still refused in the browser's store and on the server.
 
 ## 6. Data model
 
@@ -226,6 +266,12 @@ erDiagram
   Board ||--o{ BoardVersion : "history"
   Board ||--o{ AiJob : has
   User |o--o{ AiJob : requests
+  Board ||--o{ Comment : has
+  User ||--o{ Comment : writes
+  Comment ||--o{ Mention : names
+  User ||--o{ Mention : "is named in"
+  Comment |o--o{ Notification : causes
+  User ||--o{ Notification : receives
   User |o--o{ Board : created
   User |o--o{ BoardVersion : "saved or restored"
 ```
@@ -240,10 +286,12 @@ erDiagram
 | `BoardSnapshot` | The whole Yjs document up to one update |
 | `BoardSession` | Which user each Yjs session belongs to |
 | `BoardVersion` | Versions that people see and restore |
+| `Comment`, `Mention` | Comments on a board or one of its objects, and whom they mention |
+| `Notification` | Who is told about which comment, and when they read it |
 | `AiJob` | AI requests, progress and proposals |
 | `AiUsage` | Accepted AI requests, for the limits. It has no relations, so deleting a board or account doesn't give requests back |
 
-`Comment`, `Mention`, `Notification` and `AiOperation` exist in the schema, **but no code uses them yet**, so the diagram leaves them out. The same goes for the job type `CRITIQUE`.
+`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out. The same goes for `Comment.parentId`, `Comment.resolvedAt`, the notification type `REPLY` and the job type `CRITIQUE`.
 
 | Migration | Adds |
 |---|---|
@@ -251,7 +299,7 @@ erDiagram
 | `20261222010000_token_version` | `User.tokenVersion` |
 | `20261223000000_board_sessions` | `BoardSession` |
 | `20261225000000_ai_usage` | `AiUsage` |
-| `20261226000000_version_history` | Version kinds and further columns of `BoardVersion`. **Not applied to the live database yet** |
+| `20261226000000_version_history` | Version kinds and further columns of `BoardVersion` |
 
 ## 7. Shared document and collaboration
 
@@ -595,10 +643,10 @@ Tests use Vitest. Server and web tests run against a real PostgreSQL and real We
 |---|---|---|
 | `packages/board` | Document, undo and delete rules, restore, plans | 94 |
 | `packages/ai` | Answer checks, layout, one request per job, errors | 30 |
-| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, shutdown | 392 |
-| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards | 167 |
+| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, comments and notifications, shutdown | 415 |
+| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards; mentions, and selecting without the right to edit | 177 |
 
-All 683 passed in the last full local run on 25 December 2026, with Node 24.24.0. In an earlier run that day, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
+All 716 passed in the last full local run on 26 December 2026, with Node 24.24.0. In a run on 25 December, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
 
 Tests cover all three version limits: 40 automatic, 20 manual and 10 made before restores. The intervals are tested with shortened times.
 
@@ -620,7 +668,7 @@ flowchart LR
   S --> G["Google Gemini"]
 ```
 
-[`render.yaml`](render.yaml) describes the web service. As of 25 December 2026 it runs commit `8c2bbb1`, and all five migrations are applied to the live database.
+[`render.yaml`](render.yaml) describes the web service. As of 25 December 2026 it runs commit `5dc318d`, and all five migrations are applied to the live database.
 
 | Aspect | Configuration |
 |---|---|
@@ -647,7 +695,7 @@ flowchart LR
 | Unsent edits are lost when a tab closes | Store them in the browser and apply them again |
 | A refused edit takes that tab's other unsaved edits with it | Keep edits as separate steps and leave out only the refused one |
 | Deleted content stays in the document, which never shrinks | Server-side removal after a waiting period |
-| Opening a board with 2,000 objects takes more than 2 seconds | Draw objects in a cheaper way when zoomed far out |
+| Opening a board with 2,000 objects can take more than 2 seconds, although the measured medians are below | Draw objects in a cheaper way when zoomed far out |
 | Restores of at most 3,000 objects | More CPU, or a cheaper comparison |
 | Very large single edits can exceed the 10-second transaction limit on a small server | Split them, or prepare them outside the transaction as restores do |
 | 40 automatic versions may cover only a short time if people come and go often | Thin out older versions instead of deleting the oldest |
@@ -655,6 +703,7 @@ flowchart LR
 | One server process | A message channel between servers, and shared presence |
 | Slow drawing with thousands of visible objects | Simplified objects when zoomed out, or canvas rendering |
 | Arrows are not attached to shapes | Store which shapes an arrow connects |
-| No comments, mentions or notifications | Build them on the existing tables |
+| Comments can't be answered, resolved, edited or deleted | The table already has columns for threads and resolving |
+| The bell looks every 30 seconds outside the open board | A live connection for each person, not only for each board |
 | The sign-in token is in `localStorage` | Cookies that scripts can't read, next to Bearer tokens for the API |
 | No CI | Run type checks and all suites on every push |

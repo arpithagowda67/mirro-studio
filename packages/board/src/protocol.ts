@@ -22,6 +22,8 @@ export interface JoinMessage {
   vector: string;
   /** This browser understands `restored`. One that was opened before that existed must not get it. */
   hearsRestores?: boolean;
+  /** The same for `comments`. */
+  hearsComments?: boolean;
   /** This browser can take a large board compressed. */
   unzips?: boolean;
 }
@@ -82,6 +84,8 @@ export type ServerMessage =
   | { type: "joined"; role: Role; vector: string; restored?: Restored | null; zipped?: boolean }
   /** Comes right before the update with the restored board. */
   | ({ type: "restored" } & Restored)
+  /** There is a new comment. What it says has to be asked for through the API. */
+  | { type: "comments" }
   /** Your role on the board has changed. */
   | { type: "role"; role: Role }
   /** Others on the board: everyone if `all`, otherwise only who came, changed something or left. */
