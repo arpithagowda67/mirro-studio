@@ -1,9 +1,14 @@
 import { createServer, type ServerResponse } from "node:http";
+import { createGemini, createRunner, type AiModel } from "@mirro/ai";
 import { createApp, type AppDeps } from "./app.ts";
 import { createTokenService } from "./auth/tokens.ts";
 import { createLive, type LiveOptions } from "./live/gateway.ts";
 
-export type ServerDeps = Omit<AppDeps, "tokens" | "accessChanged" | "importBoard" | "boards"> & { live?: LiveOptions };
+export type ServerDeps = Omit<AppDeps, "tokens" | "accessChanged" | "importBoard" | "boards" | "jobAdded"> & {
+  live?: LiveOptions;
+  /** Takes the place of Gemini in tests. */
+  aiModel?: AiModel;
+};
 
 /**
  * In milliseconds: how long a stopping server waits for requests to be answered, then for edits to be
@@ -12,11 +17,17 @@ export type ServerDeps = Omit<AppDeps, "tokens" | "accessChanged" | "importBoard
 const STOP = { requests: 5_000, edits: 14_000, connections: 1_000 };
 
 /** The whole API: HTTP requests and live connections on one port. */
-export function createApi({ live: liveOptions, ...deps }: ServerDeps) {
+export function createApi({ live: liveOptions, aiModel, ...deps }: ServerDeps) {
   const { config, db, log } = deps;
   const tokens = createTokenService(config.JWT_SECRET, db);
   const live = createLive({ ...liveOptions, db, tokens, log, webOrigins: config.WEB_ORIGIN });
-  const app = createApp({ ...deps, tokens, accessChanged: live.accessChanged, importBoard: live.importBoard, boards: live.boards });
+  const runner =
+    config.AI_IN_API && config.GEMINI_API_KEY
+      ? createRunner({ db, model: aiModel ?? createGemini(config), settings: config, log })
+      : undefined;
+  const app = createApp({
+    ...deps, tokens, accessChanged: live.accessChanged, importBoard: live.importBoard, boards: live.boards, jobAdded: () => runner?.wake(),
+  });
 
   let stopping: Promise<void> | undefined;
   const answering = new Set<ServerResponse>();
@@ -44,7 +55,9 @@ export function createApi({ live: liveOptions, ...deps }: ServerDeps) {
       allAnswered = resolve;
       if (answering.size === 0) resolve();
     });
-    if (!(await within(STOP.requests, answered))) log.warn({ open: answering.size }, "Stopping before every request was answered");
+    // It gives up at once, so this only takes as long as noting that in the database.
+    const aiStopped = runner?.stop();
+    if (!(await within(STOP.requests, Promise.all([answered, aiStopped])))) log.warn({ open: answering.size }, "Stopping before every request was answered");
     // Nothing confirmed is lost if this takes too long: browsers send again what wasn't confirmed.
     if (!(await within(STOP.edits, live.close()))) log.error("Stopping before every edit was saved");
     live.dropAll();

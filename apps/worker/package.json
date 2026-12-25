@@ -9,6 +9,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@mirro/ai": "0.1.0",
     "@mirro/db": "0.1.0",
     "pino": "^10.4.0"
   }

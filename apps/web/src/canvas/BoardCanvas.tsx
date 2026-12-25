@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type { Role } from "../lib/roles.ts";
+import { AiAssistant } from "./AiPanel.tsx";
 import { BoardEnded, BoardNotices, LiveStatus } from "./BoardNotices.tsx";
 import { byStackingOrder } from "./changes.ts";
 import { connectCanvas, createLiveCanvas } from "./connectCanvas.ts";
@@ -60,6 +61,7 @@ function Canvas({ live, boardId, storageKey }: { live: LiveBoard; boardId: strin
   const [store] = useState(() => createLiveCanvas(live));
   useEffect(() => connectCanvas(store, live), [store, live]);
   const readOnly = useStore(store, (s) => s.readOnly);
+  const role = useStore(live.state, (s) => s.role);
 
   return (
     <CanvasContext value={store}>
@@ -78,6 +80,7 @@ function Canvas({ live, boardId, storageKey }: { live: LiveBoard; boardId: strin
         <ZoomControls />
         <LiveStatus live={live} />
         <BoardNotices live={live} boardId={boardId} storageKey={storageKey} />
+        <AiAssistant boardId={boardId} role={role} />
       </div>
     </CanvasContext>
   );

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setDefaultAutoSelectFamilyAttemptTimeout, type AddressInfo } from "node:net";
 import { pino } from "pino";
+import type { AiModel } from "@mirro/ai";
 import { createDb } from "@mirro/db";
 import { loadConfig } from "../src/config.ts";
 import type { LiveOptions } from "../src/live/gateway.ts";
@@ -16,13 +17,17 @@ export const testSecret = "test-secret-that-is-at-least-32-characters";
 setDefaultAutoSelectFamilyAttemptTimeout(5_000);
 
 /** Settings for the server under test. The contest's test endpoints are off, as they are by default. */
-export type TestEnv = { ENABLE_EVAL_API?: string; EVAL_RATE_LIMIT?: string; TRUST_PROXY?: string; WEB_DIR?: string };
+export type TestEnv = {
+  ENABLE_EVAL_API?: string; EVAL_RATE_LIMIT?: string; TRUST_PROXY?: string; WEB_DIR?: string;
+  GEMINI_API_KEY?: string; AI_IN_API?: string; AI_USER_HOURLY_LIMIT?: string; AI_DAILY_LIMIT?: string;
+  AI_REQUESTS_PER_MINUTE?: string; AI_TIMEOUT_SECONDS?: string;
+};
 
 /** Starts the real app on a free port against the test database. */
-export async function startApi(url = testUrl, authRateLimit = 10_000, live?: LiveOptions, env: TestEnv = {}) {
+export async function startApi(url = testUrl, authRateLimit = 10_000, live?: LiveOptions, env: TestEnv = {}, aiModel?: AiModel) {
   const config = loadConfig({ DATABASE_URL: url, JWT_SECRET: testSecret, WEB_ORIGIN: "http://web.test", ...env });
   const db = createDb(url);
-  const api = createApi({ config, db, log: pino({ level: "silent" }), authRateLimit, live });
+  const api = createApi({ config, db, log: pino({ level: "silent" }), authRateLimit, live, aiModel });
   await new Promise<void>((resolve) => api.server.listen(0, resolve));
   const base = `http://localhost:${(api.server.address() as AddressInfo).port}`;
 

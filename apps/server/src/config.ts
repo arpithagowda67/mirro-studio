@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { aiSettings } from "@mirro/ai";
 
 /** Hosting panels often store a setting that was left empty as "", which means the same as not set. */
 const blankAsUnset = (value: unknown) => (typeof value === "string" && value.trim() === "" ? undefined : value);
@@ -25,6 +26,12 @@ const schema = z.object({
    * X-Forwarded-For, and only what the last so many of them noted is believed. 0 ignores the header.
    */
   TRUST_PROXY: z.preprocess(blankAsUnset, z.string().trim().regex(/^\d$/).default("0").transform(Number)),
+  ...aiSettings,
+  /** Whether the API also works on the AI jobs. For hosting without a separate worker. On only if exactly "true". */
+  AI_IN_API: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
 });
 
 export type Config = z.infer<typeof schema>;

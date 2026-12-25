@@ -6,6 +6,7 @@ import type { PrismaClient } from "@mirro/db";
 import { requireAuth } from "./auth/middleware.ts";
 import { authRoutes } from "./auth/routes.ts";
 import type { TokenService } from "./auth/tokens.ts";
+import { aiRoutes } from "./boards/ai.ts";
 import { evalObjectRoutes, evalSessionRoute } from "./boards/evaluation.ts";
 import { importRoutes, isImportPath } from "./boards/import.ts";
 import { boardRoutes } from "./boards/routes.ts";
@@ -24,10 +25,12 @@ export interface AppDeps {
   accessChanged: AccessChanged;
   importBoard: ImportBoard;
   boards: BoardAccess;
+  /** Called when an AI job is waiting. */
+  jobAdded: () => void;
   authRateLimit?: number;
 }
 
-export function createApp({ config, db, log, tokens, accessChanged, importBoard, boards, authRateLimit = 30 }: AppDeps) {
+export function createApp({ config, db, log, tokens, accessChanged, importBoard, boards, jobAdded, authRateLimit = 30 }: AppDeps) {
   const app = express();
   // Decides which address the rate limits see. Always a number: `true` would believe any visitor.
   app.set("trust proxy", config.TRUST_PROXY);
@@ -55,6 +58,7 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   app.use("/api", boardRoutes(db, accessChanged));
   app.use("/api", sharingRoutes(db, accessChanged));
   app.use("/api", importRoutes(db, importBoard));
+  app.use("/api", aiRoutes({ db, boards, config, jobAdded }));
   if (config.ENABLE_EVAL_API) app.use("/api", evalObjectRoutes(db, boards));
 
   app.use(notFound);

@@ -3,3 +3,4 @@ export { countKnown, hasOnlyKnownParts, importObjects, isAcceptable, LIMITS, onO
 export { createHistory, type History, type StepResult } from "./history.ts";
 export * from "./protocol.ts";
 export { diffText } from "./text.ts";
+export * from "./plan.ts";

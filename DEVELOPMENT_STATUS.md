@@ -8,7 +8,8 @@ Deadline: Sun 27 Dec 2026, 11:59 PM IST. Target: submit on the night of 26 Dec.
 |---|---|
 | `apps/web` | The browser app: React, Vite, Tailwind, zustand. The canvas shows the shared document |
 | `apps/server` | The API (Express) and the live connection (WebSocket) in one process |
-| `apps/worker` | A separate process for AI jobs. So far it only answers `/health` |
+| `apps/worker` | A separate process that works on the AI jobs. Where only one process can run, the API does it (`AI_IN_API`) |
+| `packages/ai` | The AI features: what they ask Gemini, how answers are checked and laid out, and the job runner |
 | `packages/board` | The shared document (Yjs, pinned to 13.6.33), undo, and the live messages. Used by web and server |
 | `packages/db` | Database schema, migrations and client (Prisma, PostgreSQL) |
 
@@ -43,6 +44,12 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `ENABLE_EVAL_API` | API | `true` turns on the contest's test endpoints. Anything else leaves them off |
 | `EVAL_RATE_LIMIT` | API | Test boards one address may create in 15 minutes. Default 300, also when empty |
 | `TRUST_PROXY` | API | How many of the host's own proxies stand in front of the API (0 to 9). Default 0: `X-Forwarded-For` is ignored |
+| `GEMINI_API_KEY` | API, worker | Secret. Google Gemini's key. Empty: the AI features are off and everything else works |
+| `GEMINI_MODEL` | API, worker | Default `gemini-3.5-flash-lite`. There is no other model to fall back to |
+| `AI_IN_API` | API | `true` lets the API work on the AI jobs itself, for hosting without the worker. Leave it off where the worker runs |
+| `AI_USER_HOURLY_LIMIT`, `AI_DAILY_LIMIT` | API | AI requests per person and hour (15), and for everyone in 24 hours (300) |
+| `AI_REQUESTS_PER_MINUTE`, `AI_TIMEOUT_SECONDS`, `AI_MAX_OUTPUT_TOKENS` | API, worker | Default 10, 60 and 6000. Further jobs wait their turn |
+| `AI_MAX_INPUT_CHARS` | API | The most text one AI request may contain. Default 30000 |
 | `VITE_API_URL` | web build | The API's address. Empty in development, where Vite passes requests on |
 | `PG_BIN` | `db:start`, `db:stop` | PostgreSQL's program folder, if it isn't `C:/Program Files/PostgreSQL/18/bin` |
 
@@ -50,7 +57,8 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 
 - **Render** (`render.yaml`): one free app in Singapore serves the website, the API and the live connection from one address.
   Each deployment also runs new migrations, while the old version still runs, so they must suit both. A push doesn't
-  deploy: start each deployment on Render. The worker isn't deployed, as it has no jobs yet.
+  deploy: start each deployment on Render. The worker isn't deployed, because the free plan has room for
+  one app. For the AI features the live app needs `AI_IN_API=true` and `GEMINI_API_KEY`, which are **not set yet**.
 - **Neon**: PostgreSQL in Singapore; the migrations are applied. On Render, `DATABASE_URL` is Neon's direct address (without
   `-pooler`), because migrations need it.
 - **Live data is kept away from development.** `.env` has the local database, and Neon's settings are only in `.env.neon`,
@@ -70,6 +78,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `20261222000000_init` | All tables, including those that later phases will use |
 | `20261222010000_token_version` | Lets a password change end other sign-ins |
 | `20261223000000_board_sessions` | `BoardSession`: which user each editing session belongs to |
+| `20261225000000_ai_usage` | `AiUsage`: accepted AI requests, for the limits. Applied locally, **not to the live database yet** |
 
 `npm run db:deploy` applies them to `DATABASE_URL`. The test database needs them too:
 
@@ -83,10 +92,11 @@ notifications and AI exist but are still unused.
     .\mirro npm test                                   # everything; needs the test database
     .\mirro npm test -w @mirro/board                   # shared document and undo; no database
     .\mirro npm test -w @mirro/server                  # API and live server
+    .\mirro npm test -w @mirro/ai                      # AI answers, layout and the Gemini client; no database, no quota
     .\mirro npm test -w @mirro/web                     # canvas; its live tests start a real server
     .\mirro npm test -w @mirro/web -- six-users        # six people on one board
     .\mirro npm run bench -w @mirro/server             # speed with 100, 2,000 and 10,000 objects; about a minute
-    .\mirro npm run typecheck                          # all five packages
+    .\mirro npm run typecheck                          # all six packages
     .\mirro npm run build                              # the web app, into apps/web/dist
 
 ## Phases
@@ -97,7 +107,7 @@ notifications and AI exist but are still unused.
 - [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
 - [ ] 5. Snapshots (done, see below), offline storage, version history, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
-- [ ] 7. AI facilitator
+- [ ] 7. AI facilitator: built, and each feature tried once with the real Gemini on 25 Dec. Still to do: deploy it
 - [ ] 8. Wider tests, 2,000-object performance (the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
@@ -206,6 +216,34 @@ computer in India.
 - **Not tested live:** visitors from different networks being counted separately, more than six people, boards with thousands
   of objects, and what happens after the app has slept. That a stopping server finishes its work follows only from no
   edits being lost; the logs don't show it.
+
+## Verified on 25 Dec, AI features (locally, with scripted answers instead of Gemini)
+
+- Automated tests: server 351, web 145, shared document 82, AI 30. Type checks in all six packages and the production build pass.
+- In Edge: 51 earlier checks and 5 for the AI features: grouping, two diagrams, the summary, and what viewers, commenters and phones see.
+- The real Gemini SDK, against a pretend Google on this computer: one request per job, also after errors 429, 403 and 500 and after a
+  too long answer, and the key only in the request's header.
+- Arrow labels, fixed after the real test below: "No" was drawn on the arrow in the other direction. A label now goes on the outer
+  side of its own arrow, clear of other arrows and shapes where there is room. Gemini's recorded answer is drawn correctly.
+- Not deployed.
+
+## Verified on 25 Dec, AI features with the real Gemini (locally)
+
+One run on a new local board with 12 made-up notes about an online plant shop. Model `gemini-3.5-flash-lite`. Exactly 3 requests, one per
+feature; no errors and no retries.
+
+| Feature | Result | Gemini's answer | Until shown on screen | Tokens in / out |
+|---|---|---|---|---|
+| Group notes | 3 sensible groups, 11 notes moved, 1 unrelated note left out | 6.2 s | 7.7 s | 302 / 66 |
+| Text to diagram | 7 shapes, 7 arrows, 2 labels: a correct order process in seven steps, with the loop after a failed payment | 4.6 s | 5.3 s | 259 / 459 |
+| Board summary | The one decision and all 3 action items, without invented owners or deadlines | 1.2 s | 1.6 s | 338 / 210 |
+
+For each feature, in Edge: the board didn't change before the proposal was applied; a second person then saw the change live; one added
+object could be typed in and dragged like any other; Ctrl+Z and "Undo this AI change" each restored the board exactly. The key was not in
+the browser's traffic, page or storage that were checked, nor in the server's log.
+
+**What this doesn't show:** each feature ran once, on a small and tidy board. Large or messy boards, other languages, many people asking
+at once, and how much the answers vary from run to run are untested with the real Gemini.
 
 ## Snapshots (`apps/server/src/live/storage.ts`)
 
@@ -428,6 +466,39 @@ is one Yjs update.
   edits that have arrived are saved and browsers are told to reconnect (14 seconds at most); then the database is
   disconnected. After 25 seconds the process ends in any case. Browsers send again what wasn't confirmed.
 
+## AI features (`packages/ai`, `apps/server/src/boards/ai.ts`, `apps/web/src/canvas/AiPanel.tsx`)
+
+Built on 25 Dec. The automated tests use scripted answers; each feature was also tried once with the real Gemini, on a small board (see
+"Verified on 25 Dec"). **Not live yet.**
+
+1. The panel sends a request. The API checks the role, collects the text from the shared board and queues an `AiJob`.
+2. The runner (worker, or API with `AI_IN_API`) claims it, asks Gemini **once**, checks the answer and stores a proposal. It never
+   touches a board. The panel shows the progress by asking every 1.5 seconds, only while a job runs.
+3. A person reviews the proposal and applies it. That is one ordinary edit from their canvas, so it goes through the shared
+   document, the server checks it like any edit, everyone sees it, and Ctrl+Z takes it back as one step.
+
+| Feature | Who may ask | What it makes |
+|---|---|---|
+| Group notes | editors | One titled frame per theme, with the selected notes moved into it. Notes that fit nowhere stay |
+| Text to diagram | editors | Shapes, arrows and labels in a frame. Gemini names shapes and links; our code decides where they go |
+| Board summary | commenters too; adding it to the board: editors | Summary, themes, decisions and action items. Can be put on the board |
+
+- **Undo for everyone.** Ctrl+Z works for whoever applied it. Any other editor can use "Undo this AI change", also after a reload or
+  on another device. The IDs of the added objects name the job (`ai-<job>-…`), and the plan holds where notes came from. It leaves
+  alone what somebody has edited or moved since. Notes go back to where they were when the AI was asked.
+- **Made-up facts.** An owner or deadline is shown only if exactly that text is on the board; anything else is dropped by our code.
+- **Quota.** The SDK repeats failed requests up to four times and continues long answers by itself; both are turned off. Accepted
+  requests count, also failed ones and those of deleted boards (`AiUsage`). A second click gets the same job, and each person can have
+  one job at a time per board. After a crash a job fails instead of starting again.
+- **Safety.** The key is only read by the server and never logged; of Google's errors only the status is. Board text is sent as data,
+  apart from the instructions, and an answer can only become a checked proposal. Requests ask Google not to store them (`store: false`).
+  Google may still use text sent to the free service to improve its products, and the panel says so.
+
+Known limits: arrows are straight, so very tangled diagrams can still cross shapes, and a label there may touch another arrow (about 2 to 6% of labels in random, tangled
+diagrams). Arrows are not attached, and moving a shape doesn't move its arrows. A decision
+is an orange ellipse, as there is no diamond. A very full board is summarized in part, and the result says how much was read.
+Two people who apply the same result at the same moment both add it. The limit per minute counts per process, so run only one runner.
+
 ## Roles
 
 | | Viewer | Commenter | Editor | Owner |
@@ -456,6 +527,8 @@ is one Yjs update.
 | GET `/boards?q=&workspaceId=` | lists only boards you can open |
 | GET `/boards/:id`, `/boards/:id/members` | viewer |
 | POST `/boards/:id/import` | editor |
+| GET `/boards/:id/ai/jobs`, `.../ai/jobs/:jobId` | viewer |
+| POST `/boards/:id/ai/jobs` (`{type: "CLUSTER", noteIds}`, `{type: "DIAGRAM", prompt}` or `{type: "SUMMARY"}`) | editor; for a summary commenter |
 | PATCH `/boards/:id` | editor |
 | DELETE `/boards/:id` | owner |
 | POST `/boards/:id/members`; PATCH, DELETE `.../members/:userId` | owner |
@@ -474,11 +547,9 @@ is one Yjs update.
 
 ## Not built yet
 
-- AI facilitator: grouping notes, diagrams from text, board summary and action items.
 - Comments, mentions and notifications.
 - Version history and restoring earlier states.
 - Offline editing that survives closing the tab. Editing during a lost connection works only while the tab stays open.
-- The worker only has a health check; it does not process jobs until phase 7.
 - Arrows don't stay attached to shapes.
 - Saved objects of a type this version doesn't know are kept but not shown.
 - Dashboard templates and recent activity.
@@ -486,8 +557,10 @@ is one Yjs update.
 ## Decisions
 
 - Prisma is pinned to 7.10.1 because npm's `latest` tag is an 8.0 release candidate.
-- AI jobs live in Postgres; the API will wake the worker instead of the worker polling.
-- AI edits store their inverse in `AiOperation`, because each browser's `Y.UndoManager` only tracks that browser's own edits.
+- AI jobs live in Postgres. The worker looks for them every second. Inside the API nothing polls: a new job wakes the runner, so
+  that Neon can sleep.
+- Applied AI objects carry the job in their ID, so anyone can take the change back without a stored inverse. `AiOperation`, meant
+  for that before, is unused.
 - Roles are read from the database on every request and never stored in the token.
 - Roles are worked out in `apps/server/src/access.ts`.
 - Outsiders get 404, members without enough rights get 403.
