@@ -1,5 +1,5 @@
 import { MessageSquare, X } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
 import { Avatar, Button, ErrorNote, inputClass, Loading } from "../components/ui.tsx";
 import { ApiError, errorMessage } from "../lib/api.ts";
@@ -201,6 +201,8 @@ function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
   const { busy, error, submit } = useSubmit();
   const input = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
+  /** Where the cursor belongs after a name was put in. */
+  const cursorAfterPick = useRef<number | null>(null);
   /** Stays the same while the same comment is tried again, so that it can't be posted twice. */
   const attempt = useRef({ content: "", id: "" });
 
@@ -220,9 +222,15 @@ function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
     setCursor(before.length);
     setPicked(new Set([...picked, member.id]));
     setClosedAt(mention.start);
-    // After React has put the new text in, which moves the cursor to the end.
-    requestAnimationFrame(() => input.current?.setSelectionRange(before.length, before.length));
+    cursorAfterPick.current = before.length;
   }
+  // Putting the new text in moves the cursor to its end. Move it back before the next key can arrive.
+  // After every render, because choosing between people with the same name may not change the text.
+  useLayoutEffect(() => {
+    const at = cursorAfterPick.current;
+    cursorAfterPick.current = null;
+    if (at !== null) input.current?.setSelectionRange(at, at);
+  });
 
   const send = () =>
     submit(async () => {

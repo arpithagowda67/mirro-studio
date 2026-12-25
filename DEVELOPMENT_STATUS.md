@@ -106,7 +106,7 @@ The tables for comments, mentions and notifications have existed since the first
 - [x] 3. Canvas
 - [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
 - [ ] 5. Snapshots (done, see below), version history (done, live since 25 Dec, `8c2bbb1`), offline storage, permanent removal of deleted objects
-- [x] 6. Comments, mentions, notifications: built and tested locally on 26 Dec, **not deployed yet**
+- [x] 6. Comments, mentions, notifications: live since 26 Dec (`414f7f6`)
 - [x] 7. AI facilitator: live since 25 Dec (`57ba3a5`)
 - [ ] 8. Wider tests, 2,000-object performance (opening live: median 1.71 s, not guaranteed; panning is still slow; the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
@@ -275,7 +275,7 @@ Highest memory seen: 171 of 512 MB. No errors in the log.
 
 ## Live on 25 Dec, opening boards faster
 
-`5dc318d4497c665cd270515e9517400af22c5f3b` is live on Render (`dep-dcnb6o6c6qcc73crfuj0`). It needed no migration.
+`5dc318d4497c665cd270515e9517400af22c5f3b` went live on Render (`dep-dcnb6o6c6qcc73crfuj0`). It needed no migration.
 
 **Cause:** profile, board details, live connection, loading and sending ran one after another. Now they overlap, and a large board is sent
 compressed (584 → 138 KB for 2,000 notes). How it works: ARCHITECTURE.md, "Opening a board".
@@ -321,7 +321,21 @@ Local checks before the deployment:
   times, keeps two snapshots"). They passed in two later full runs, but took 17 to 19 s in one of them, against 3 to 6 s in a run of just
   their two files. In a comparison the code of `8c2bbb1` also hit this limit once, in another test. So this comes from a busy computer, and it can happen again.
 
-## Verified on 26 Dec, comments, mentions and notifications (locally, not deployed)
+## Live on 26 Dec, comments, mentions and notifications
+
+`414f7f6a87e4e4aecd44669c7a00587fb8036288` went live on Render on 26 Dec (`dep-dcnbqh4s728c73drdfig`). It needed no migration.
+
+- On the live site, with new test accounts and boards, 18 checks passed: 12 of the API (all roles, outsiders, signed out, objects of other boards,
+  mentions of outsiders, the same comment three times at once, reading one and all, lost access, a lowered role) and the 6 browser checks
+  below, among them two people live and phone size.
+- 13 checks of earlier features passed too: live editing, undo, header, saving and restoring a version, older test boards.
+- Existing data: no earlier row of any table was changed or removed, and all 41 earlier boards had identical objects. No errors in the log.
+- **Found there and fixed afterwards:** letters typed right after choosing a name from the `@` list could land in the wrong place ("odayt" for
+  "today"). The cursor was put back only at the next screen refresh. Now it is put back before the next key can arrive. In a browser check that
+  types as fast as possible, the old version failed 14 of 20 times and the fixed one never. That check is not part of this repository,
+  because the tests here run without a browser.
+
+## Verified on 26 Dec, comments, mentions and notifications (locally, before the deployment)
 
 - Automated tests: server 415, web 177, shared document 94, AI 30, all passed. 33 of them are new (`comments.test.ts` in server and web). Type
   checks and build pass. No earlier test was changed; the test helper for live connections learned the new message.
@@ -332,7 +346,7 @@ Local checks before the deployment:
 - In headless Edge, 6 new checks: a commenter and an editor on one board (select, `@`, live arrival, bell, opening, read); a viewer; a deleted
   object and undo; notifications from the dashboard; a lost answer and a lowered role; comments and history taking turns; two people at
   phone size (375 × 700, simulated touch). 52 earlier checks for live editing, presence, opening, history, frames, AI and import passed again.
-- Not tested: the live site, Firefox, Safari, real phones, and boards with thousands of comments.
+- Not tested: Firefox, Safari, real phones, and boards with thousands of comments.
 
 ## Verified on 25 Dec, version history (locally, before the deployment)
 

@@ -28,8 +28,7 @@ As of 26 December 2026:
 
 | Status | What | Where |
 |---|---|---|
-| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board) | Branch `feat/realtime-collaboration`, and the live demo, which runs commit `5dc318d` |
-| **Implemented, not deployed yet** | [Comments, mentions and notifications](#comments-mentions-and-notifications) | Tested locally. **The live demo doesn't have them** |
+| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board), [comments, mentions and notifications](#comments-mentions-and-notifications) | Branch `feat/realtime-collaboration`, and the live demo |
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
 The public `main` branch holds a much earlier version, without the canvas, collaboration or AI.
@@ -74,7 +73,7 @@ Everything in this section is implemented. All of it is deployed, except [versio
 
 ### Comments, mentions and notifications
 
-> **Tested locally, not deployed yet.**
+> **Live** in the demo since 26 December 2026 (commit `414f7f6`), and checked there with new test accounts and boards.
 
 - Comments on the selected object, or on the whole board if nothing is selected. Everyone with the board open sees them at once
 - `@` mentions of people who can open the board, with a list to choose from
@@ -340,7 +339,7 @@ Browser checks in Microsoft Edge were run with separate scripts that are not par
 
 ## Deployment
 
-The demo runs commit `5dc318d` on two free services in Singapore.
+The demo runs the branch `feat/realtime-collaboration` on two free services in Singapore.
 
 | Service | Runs | Setup |
 |---|---|---|

@@ -6,8 +6,7 @@ It describes the code on the branch `feat/realtime-collaboration` as of 26 Decem
 
 | Status | Parts |
 |---|---|
-| **Implemented and deployed** | Everything except the parts below, including version history and restore and the faster [opening of a board](#opening-a-board): the live demo runs commit `5dc318d` |
-| **Implemented and tested locally**, not deployed yet | [Comments, mentions and notifications](#comments-mentions-and-notifications) |
+| **Implemented and deployed** | Everything except the parts below, including version history and restore, the faster [opening of a board](#opening-a-board), and [comments, mentions and notifications](#comments-mentions-and-notifications) |
 | **Planned or limited** | [Section 16](#16-limitations-and-future-improvements) |
 
 ## Contents
@@ -215,7 +214,7 @@ The role is the lowest one that is allowed.
 
 ### Comments, mentions and notifications
 
-> **Implemented and tested locally, not deployed yet.** It needs no migration, because its tables have existed since the first one.
+> **Live** since 26 December 2026, with commit `414f7f6`. It needed no migration, because its tables have existed since the first one.
 
 Comments are rows in PostgreSQL, **not part of the shared document**. So undo and restoring a version don't touch them, and people who may not edit can still write them (`apps/server/src/boards/comments.ts`, `apps/server/src/notifications.ts`).
 
@@ -668,7 +667,7 @@ flowchart LR
   S --> G["Google Gemini"]
 ```
 
-[`render.yaml`](render.yaml) describes the web service. As of 25 December 2026 it runs commit `5dc318d`, and all five migrations are applied to the live database.
+[`render.yaml`](render.yaml) describes the web service. It is deployed by hand from the branch `feat/realtime-collaboration`. All five migrations are applied to the live database.
 
 | Aspect | Configuration |
 |---|---|
