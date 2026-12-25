@@ -2,10 +2,11 @@ import * as Y from "yjs";
 import { createStore } from "zustand/vanilla";
 import {
   CLOSE, createHistory, fromBase64, onObjectsChanged, readObject, readObjects, toBase64,
-  type JoinMessage, type Person, type PresenceMessage, type Role, type ServerMessage,
+  type JoinMessage, type Person, type PresenceMessage, type Restored, type Role, type ServerMessage,
 } from "@mirro/board";
 import { canEdit } from "../lib/roles.ts";
 import { updatePeople } from "./presence.ts";
+import { findLost, openRecovery, withOthersEdits } from "./recovery.ts";
 import type { SharedBoard } from "./store.ts";
 import type { CanvasObject, Objects } from "./types.ts";
 
@@ -36,11 +37,14 @@ export interface LiveState {
   /** Some edits are not confirmed by the server yet. */
   unsaved: boolean;
   refusal: Refusal | null;
+  /** The board was restored to an earlier version while this was open. */
+  restored: Restored | null;
   /** Set when reconnecting makes no sense. */
   ended: "signedOut" | "noAccess" | "broken" | null;
 }
 
 export interface LiveBoardOptions {
+  userId: string;
   boardId: string;
   url: string;
   /** The token to join with, or null if this user is no longer signed in here. */
@@ -56,18 +60,26 @@ export interface LiveBoardOptions {
  *
  * The document is kept in memory only. Closing the tab while `unsaved` is true loses those edits.
  */
-export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, silenceMs = SILENCE_MS }: LiveBoardOptions) {
+export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETRY_MS, silenceMs = SILENCE_MS }: LiveBoardOptions) {
   const state = createStore<LiveState>(() => ({
-    loaded: false, connected: false, role: null, editable: false, unsaved: false, refusal: null, ended: null,
+    loaded: false, connected: false, role: null, editable: false, unsaved: false, refusal: null, restored: null, ended: null,
   }));
   /** The others on the board. Nobody while disconnected, because then nothing is known about them. */
   const people = createStore<readonly Person[]>(() => []);
+  /** What restores have replaced before it was saved. */
+  const recovery = openRecovery(userId, boardId);
   const listeners = new Set<(objects: Objects) => void>();
   let objects: Objects = {};
   let { doc, history } = openDocument();
   /** Set while a refused document is being replaced: what the user had, and which objects had unsaved edits. */
   let discarded: { reason: Refusal["reason"]; objects: Objects; ids: Set<string> } | null = null;
   let unsavedIds = new Set<string>();
+  /** The board without the unsaved edits, as far as this is known. */
+  let settled: Objects = {};
+  /** The latest restore this tab knows of. Undefined before joining for the first time. */
+  let knownRestore: string | null | undefined;
+  /** Set between hearing of a restore and seeing it. */
+  let expected: Restored | null = null;
 
   let socket: WebSocket | null = null;
   /** The server has let this connection in, so edits can be sent. */
@@ -147,13 +159,18 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
     socket = current;
     silenceTimer = setTimeout(lose, silenceMs);
     current.onopen = () => {
-      const join: JoinMessage = { type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)) };
+      const join: JoinMessage = { type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true };
       current.send(JSON.stringify(join));
     };
     current.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       if (typeof data === "string") return hear(JSON.parse(data) as ServerMessage);
+      const [mine, ids] = [objects, new Set(unsavedIds)];
       Y.applyUpdate(doc, new Uint8Array(data), "server");
       if (!state.getState().connected) arrive();
+      if (expected) compareRestored(expected, mine, ids);
+      // So that what others change meanwhile doesn't count as this user's.
+      else if (state.getState().unsaved) settled = withOthersEdits(settled, mine, objects);
+      if (!state.getState().unsaved) settled = objects;
     };
     current.onclose = ({ code }) => {
       if (socket === current) leave(code);
@@ -171,8 +188,10 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
     if (message.type === "people") {
       return people.setState(updatePeople(people.getState(), message.all, message.here, message.left), true);
     }
+    if (message.type === "restored") return hearRestore(message);
     const { role } = message;
     if (message.type === "role") return setRole(role);
+    if (message.restored !== undefined) hearRestore(message.restored);
     // Joined. What we are missing comes next; send what the server is missing.
     joined = true;
     sent = saved = 0;
@@ -185,6 +204,28 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
       send(Y.encodeStateAsUpdate(doc, fromBase64(message.vector)));
     }
     state.setState({ role });
+  }
+
+  /** The board was restored, and what comes next shows it. */
+  function hearRestore(restored: Restored | null) {
+    const isNews = knownRestore !== undefined && restored !== null && restored.id !== knownRestore;
+    knownRestore = restored?.id ?? null;
+    if (!isNews) return;
+    history.clear();
+    expected = restored;
+    const { id, by, to } = restored;
+    state.setState({ restored: { id, by, to } });
+  }
+
+  /**
+   * Edits that met the restore on their way are merged with it, and for a field that both changed only
+   * one of the two values can stay. If it isn't this user's, theirs goes into a report that stays until
+   * they put it away.
+   */
+  function compareRestored(restored: Restored, mine: Objects, ids: Set<string>) {
+    expected = null;
+    const lost = findLost(ids, settled, mine, objects);
+    if (lost.length > 0) recovery.add(restored, lost);
   }
 
   /** The document now has everything the server had when we joined. */
@@ -203,6 +244,7 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
   function allSaved() {
     rejections = 0;
     unsavedIds = new Set();
+    settled = objects;
     state.setState({ unsaved: false });
   }
 
@@ -254,6 +296,7 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
     batchTimer = undefined;
     batch = [];
     discarded ??= { reason, objects, ids: unsavedIds };
+    expected = null;
     unsavedIds = new Set();
     history.destroy();
     doc.destroy();
@@ -295,6 +338,7 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
   return {
     state,
     people,
+    recovery,
     shared,
     /** Not part of the document and not confirmed. If it gets lost, the next one makes up for it. */
     sendPresence(message: PresenceMessage) {
@@ -307,6 +351,7 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
     },
     /** The document as it is now. It is replaced when the server refuses an edit. */
     document: () => doc,
+    dismissRestored: () => state.setState({ restored: null }),
     dismissRefusal: () => state.setState({ refusal: null }),
     /** The text of everything that isn't saved, for when it can't be saved any more. */
     unsavedText: () => textOf(objects, unsavedIds),
@@ -316,6 +361,7 @@ export function createLiveBoard({ boardId, url, getToken, retryMs = RETRY_MS, si
       closed = true;
       disconnect();
       clearTimeout(retryTimer);
+      recovery.close();
       if (typeof window !== "undefined") {
         window.removeEventListener("online", online);
         window.removeEventListener("offline", lose);

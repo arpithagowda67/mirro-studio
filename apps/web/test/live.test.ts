@@ -310,7 +310,7 @@ describe("edits the server refuses", () => {
   it("gives up when the server refuses even to let it in", async () => {
     // A board ID the server can't read makes every join a bad message.
     const broken = createLiveBoard({
-      boardId: "nonsense", url: ben.network.url, getToken: () => people.editor.token, retryMs: { first: 10, longest: 20 },
+      userId: "x", boardId: "nonsense", url: ben.network.url, getToken: () => people.editor.token, retryMs: { first: 10, longest: 20 },
     });
     await expect.poll(() => broken.state.getState().ended).toBe("broken");
     broken.close();

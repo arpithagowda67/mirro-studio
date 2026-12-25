@@ -4,7 +4,7 @@ import { WebSocket } from "ws";
 import * as Y from "yjs";
 import {
   createHistory, fromBase64, readObjects, toBase64,
-  type CanvasObject, type Changes, type Person, type Role, type ServerMessage,
+  type CanvasObject, type Changes, type Person, type Restored, type Role, type ServerMessage,
 } from "@mirro/board";
 import { hashPassword } from "../src/auth/password.ts";
 import { createTokenService } from "../src/auth/tokens.ts";
@@ -72,8 +72,10 @@ export function closeCode(api: TestApi, ...messages: (string | Uint8Array)[]): P
 /**
  * One browser tab. It sends every edit no matter what its role is, like a program that ignores the
  * rules, because the server has to refuse those by itself.
+ *
+ * With `hearsRestores: false` it is like a tab that was opened before restores existed.
  */
-export function openTab(boardId: string, token: string) {
+export function openTab(boardId: string, token: string, hearsRestores = true) {
   const doc = new Y.Doc();
   const history = createHistory(doc);
   let socket: WebSocket | undefined;
@@ -86,6 +88,9 @@ export function openTab(boardId: string, token: string) {
     closedWith: undefined as number | undefined,
     people: [] as Person[],
     peopleMessages: 0,
+    /** What the server told about restores: when joining, and while connected. */
+    joinedRestored: undefined as Restored | null | undefined,
+    restores: [] as Restored[],
     show: (change: object) => socket!.send(JSON.stringify({ type: "presence", ...change })),
     get objects() {
       return readObjects(doc);
@@ -105,15 +110,17 @@ export function openTab(boardId: string, token: string) {
         tab.sent = tab.saved = 0;
         tab.people = [];
         current.on("open", () =>
-          current.send(JSON.stringify({ type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)) })),
+          current.send(JSON.stringify({ type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), ...(hearsRestores && { hearsRestores }) })),
         );
         current.on("message", (data: Buffer, isBinary) => {
           if (isBinary) return Y.applyUpdate(doc, data, "server");
           const message = JSON.parse(data.toString()) as ServerMessage;
           if (message.type === "saved") tab.saved = message.count;
           else if (message.type === "people" && ++tab.peopleMessages) tab.people = updatePeople(tab.people, message);
+          else if (message.type === "restored") tab.restores.push(message);
           else if (message.type !== "people") tab.role = message.role;
           if (message.type !== "joined") return;
+          tab.joinedRestored = message.restored;
           const missing = Y.encodeStateAsUpdate(doc, fromBase64(message.vector));
           // Two zero bytes are an empty update.
           if (missing.length > 2) tab.send(missing);
@@ -148,8 +155,8 @@ function updatePeople(people: Person[], { all, here, left }: Extract<ServerMessa
 }
 export type Tab = ReturnType<typeof openTab>;
 
-export async function connected(api: { url: string }, boardId: string, user: { token: string }) {
-  const tab = openTab(boardId, user.token);
+export async function connected(api: { url: string }, boardId: string, user: { token: string }, hearsRestores = true) {
+  const tab = openTab(boardId, user.token, hearsRestores);
   await tab.connect(api);
   return tab;
 }

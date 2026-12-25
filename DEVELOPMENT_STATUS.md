@@ -27,7 +27,7 @@ author gets `saved`. Cursors, selections and drags take a separate path and are 
 
 The first `db:start` after a crash or a hard reboot can take about a minute while PostgreSQL recovers. Let it finish.
 
-On another machine: Node 22.12+ and PostgreSQL. Create a development and a test database, copy `.env.example` to `.env`
+On another machine: Node 22.22+ and PostgreSQL. Create a development and a test database, copy `.env.example` to `.env`
 and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, `npm run dev`.
 `db:start` and `db:stop` are only for this computer's own database in `.pgdata/`.
 
@@ -58,7 +58,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 - **Render** (`render.yaml`): one free app in Singapore serves the website, the API and the live connection from one address.
   Each deployment also runs new migrations, while the old version still runs, so they must suit both. A push doesn't
   deploy: start each deployment on Render. The worker isn't deployed, because the free plan has room for
-  one app. For the AI features the live app needs `AI_IN_API=true` and `GEMINI_API_KEY`, which are **not set yet**.
+  one app. For the AI features the live app has `AI_IN_API=true` and `GEMINI_API_KEY`.
 - **Neon**: PostgreSQL in Singapore; the migrations are applied. On Render, `DATABASE_URL` is Neon's direct address (without
   `-pooler`), because migrations need it.
 - **Live data is kept away from development.** `.env` has the local database, and Neon's settings are only in `.env.neon`,
@@ -78,14 +78,14 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `20261222000000_init` | All tables, including those that later phases will use |
 | `20261222010000_token_version` | Lets a password change end other sign-ins |
 | `20261223000000_board_sessions` | `BoardSession`: which user each editing session belongs to |
-| `20261225000000_ai_usage` | `AiUsage`: accepted AI requests, for the limits. Applied locally, **not to the live database yet** |
+| `20261225000000_ai_usage` | `AiUsage`: accepted AI requests, for the limits |
+| `20261226000000_version_history` | Columns for `BoardVersion`, which was empty until now. It only adds. Applied to the local test database, **not to the live one or the local development database yet** |
 
 `npm run db:deploy` applies them to `DATABASE_URL`. The test database needs them too:
 
     $env:DATABASE_URL = "<the value of TEST_DATABASE_URL>"; .\mirro npm run db:deploy; Remove-Item Env:DATABASE_URL
 
-The app uses `BoardUpdate` (saved edits), `BoardSnapshot` and `BoardSession`. The tables for versions, comments, mentions,
-notifications and AI exist but are still unused.
+The tables for comments, mentions and notifications exist but are still unused.
 
 ### Tests and checks
 
@@ -105,9 +105,9 @@ notifications and AI exist but are still unused.
 - [x] 2. Auth, workspaces, boards, roles, share links
 - [x] 3. Canvas
 - [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
-- [ ] 5. Snapshots (done, see below), offline storage, version history, permanent removal of deleted objects
+- [ ] 5. Snapshots (done, see below), version history (done, not deployed yet), offline storage, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
-- [ ] 7. AI facilitator: built, and each feature tried once with the real Gemini on 25 Dec. Still to do: deploy it
+- [x] 7. AI facilitator: live since 25 Dec (`57ba3a5`)
 - [ ] 8. Wider tests, 2,000-object performance (the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
@@ -119,7 +119,8 @@ notifications and AI exist but are still unused.
 | Every edit is saved in PostgreSQL before it counts as saved. Snapshots keep the saved edits from piling up | |
 | Editing goes on during a lost connection while the tab stays open | Unsent edits that survive closing the tab |
 | Deleted objects disappear for everyone and stay away | Removing their content from the database for good |
-| Undo and redo of your own edits until you reload | Version history: seeing and restoring earlier states of a board |
+| Undo and redo of your own edits until you reload | |
+| Version history: seeing and restoring earlier states of a board | |
 | A refused edit is explained and its text can be copied | Dropping only the refused edit and keeping the others |
 
 ## Verified on 22 Dec
@@ -244,6 +245,89 @@ the browser's traffic, page or storage that were checked, nor in the server's lo
 
 **What this doesn't show:** each feature ran once, on a small and tidy board. Large or messy boards, other languages, many people asking
 at once, and how much the answers vary from run to run are untested with the real Gemini.
+
+## Live on 25 Dec, AI features
+
+- `57ba3a5` is live on Render, with all migrations up to `ai_usage` applied on Neon. Existing boards were the same before and after.
+- One request per feature with the real Gemini: grouping 2.8 s, diagram 3.2 s, summary 1.4 s. Applying, editing and undoing worked.
+  The summary **missed one of the action items**, one that had no owner ("Someone should test the reset email").
+
+## Verified on 25 Dec, version history (locally, not deployed yet)
+
+On a temporary PostgreSQL. Neither the live database nor `.pgdata` was used.
+
+- Automated tests: server 384, web 160, shared document 94, AI 30. Type checks in all six packages and the production build pass.
+- In headless Edge: the 56 earlier checks and 7 new ones: save, preview, restore and going back with three people; offline edits during a
+  restore; a lost answer and trying again; what each role sees; phone size; replaced changes
+  (two restores, reload, putting back, undo, dismissing); a board that is too large.
+- Failures are caused in PostgreSQL itself, once for each table that a restore writes to. The board and all versions stayed exactly as they
+  were, and the same request worked afterwards.
+- Five safety rules were each switched off on purpose. The tests failed every time.
+- The migration ran on a copy of the old schema with rows in it. They were identical afterwards.
+
+| Objects | Save a version | Preview (server) | Restore, until others have it | Longest pause of the server | Size of a version |
+|---|---|---|---|---|---|
+| 2,000 | 0.05 to 0.4 s | 0.02 to 0.04 s | 0.22 to 0.32 s | 0.15 s | 63 KB |
+| 10,000 | 0.17 to 0.7 s | 0.06 to 0.08 s | 0.9 to 1.3 s | 0.5 s | 315 KB |
+
+Measured before the fixes below, without a CPU limit. Half of the objects were changed and half deleted before each restore.
+
+**With a tenth of a CPU core, like Render Free,** after the fixes, simulated on this computer with a local database. The real Render and
+Neon are not measured, and will add some delay:
+
+| Objects | Restore | Slowest other request meanwhile | Highest memory (Render Free has 512 MB) |
+|---|---|---|---|
+| 500 | 1.7 to 1.8 s | 1.1 s | 156 MB |
+| 2,000 | 3.0 to 8.5 s | 2.9 s | 251 MB |
+| 2,990 | 6.6 to 11.4 s | 3.4 s | 274 MB (331 MB with long texts) |
+| 4,000 | refused now. 8.5 to 10.9 s before the limit was set | 2.3 s | 336 MB |
+| 6,000 | refused in 0.1 s | | 338 MB |
+| 10,000 | refused in 0.1 s | | 367 MB |
+
+Nobody was disconnected in any of these. An ordinary edit of 5,000 objects at once took longer than the 10 s a transaction may last on such a
+CPU, and everyone had to reconnect. That was so before version history and is not fixed.
+
+### Fixed after the independent review
+
+- **Reports of replaced changes were lost** by a second restore or by leaving the page. Now each restore adds one, stored in the browser.
+- **Large restores** ran into the time limit, were tried twice, and disconnected everyone. See "A restore is prepared first" below.
+- **Replaced moves and colours** could not be recovered. Now every field can be put back.
+- **Tabs from before this version** could write restored text twice with undo. Now they are stopped and have to load the board again. Checked with
+  the real browser code of `57ba3a5`.
+
+Known and not fixed: 40 automatic versions may cover only about 80 minutes when people come and go often. An object whose creation was undone can
+come back through a late edit. Someone's own offline undo of a deletion counts after a restore, without a notice. Two servers may both save an
+automatic version during a deployment.
+
+## Version history (`apps/server/src/live/versions.ts`, `packages/board/src/restore.ts`)
+
+- **A version** is the visible objects at one moment, compressed and behind a checksum. It is separate from `BoardSnapshot`, which the server
+  needs to load a board. A damaged version is refused and harms nothing else.
+- **When:** every 10 minutes while a board changes, when the last person leaves (if the latest is older than 2 minutes), by hand, and before
+  each restore. Never if nothing changed. There is no schedule: if the server stops too early, the version is made when the board is next opened.
+- **How many** per board: 40 automatic, 10 from before restores (the oldest go first), 20 by hand (never deleted by themselves).
+- **A restore is one new edit** in turn with all others. In one transaction the server checks the role again, saves the board as it was as a
+  version, and saves the edit. Then everyone gets it. To take a restore back, restore the version from before it.
+- **A restore is prepared first,** in small steps before the transaction, so that the server can answer others in between. It is tried once. If it
+  fails, the server loads the board again from the database, and nobody is disconnected. During a deployment it is refused (409) if the
+  other server saved something at the same moment.
+- **At most 3,000 objects** (`RESTORE_LIMIT`), counting the board and the version together. More is refused before anything happens, and the preview
+  says so. With more, a small server could take over 15 s, after which browsers give up waiting for their edits to be saved and reconnect.
+- **Only the server's restore may take away deletion marks of others.** A browser that tries is still refused (4410). IDs stay the same, so there are
+  no copies.
+- **Repeating is safe:** the browser chooses the ID of a version or restore, and the same ID a second time does nothing.
+- **Undo starts afresh** in every tab after a restore. Otherwise undoing an old text deletion would write the restored words twice.
+- **Edits that didn't know of the restore** (offline, or on their way) are merged with it:
+  - New objects stay. A late deletion wins. Edits of an object that the restore removed don't bring it back.
+  - If both changed the same field, Yjs picks one of the two values by chance, the same for everybody.
+  - Restored text goes in as a whole, so words typed meanwhile come before or after it, never inside it.
+  - If something of theirs was replaced, that person gets a report (`apps/web/src/canvas/recovery.ts`) with the text, position, size, colour and
+    order they had. They can copy the text or put an object back, as one undo step. Nothing comes back by itself. An object that is gone
+    comes back as a new one.
+- **Reports stay in the browser** (`localStorage`, per user and board) until they are dismissed or the user deletes the board. If the browser can't
+  store one, it stays in the tab, and the user is told and warned before closing it.
+- **Tabs from before this version** can't be told of a restore. The server takes away their right to edit at once, saves what they had already made,
+  and makes them load the board again. They then show the notice for refused changes, although nothing was refused.
 
 ## Snapshots (`apps/server/src/live/storage.ts`)
 
@@ -422,6 +506,7 @@ is one Yjs update.
 | `join` | browser | Token, board ID and a summary of what the browser already has. Must come first, within 10 seconds |
 | `joined` | server | Your role and what the server has. What you are missing follows |
 | binary | both | An edit |
+| `restored` | server | Someone restored the board; the edit that shows it comes next. Only sent to browsers that say `hearsRestores` in `join`. `joined` names the latest restore, for those who were away |
 | `saved` | server | The first `count` edits sent on this connection are in the database |
 | `role` | server | Your role has changed |
 | `presence` | browser | Your cursor, selection and drag; only what changed |
@@ -505,9 +590,12 @@ Two people who apply the same result at the same moment both add it. The limit p
 |---|---|---|---|---|
 | Open the board, follow live, show a cursor and selection | yes | yes | yes | yes |
 | Add, change, move and delete objects; undo; import an old copy; rename the board | | | yes | yes |
-| Manage members and share links, delete the board | | | | yes |
+| See earlier versions of the board | | yes | yes | yes |
+| Save and restore versions | | | yes | yes |
+| Manage members and share links, delete saved versions, delete the board | | | | yes |
 
-- A commenter can do the same as a viewer until comments arrive in phase 6.
+- Besides versions and AI summaries, a commenter can do the same as a viewer until comments arrive in phase 6.
+- Viewers can't see versions, because those may show what was removed on purpose.
 - The role on a board is: workspace owner first, then the role on the board, then the role in the workspace.
 - The app hides what a role can't do, but the server decides, for every request and every edit.
 - Lowering a role or removing someone takes effect on open boards before the request is answered.
@@ -529,6 +617,9 @@ Two people who apply the same result at the same moment both add it. The limit p
 | POST `/boards/:id/import` | editor |
 | GET `/boards/:id/ai/jobs`, `.../ai/jobs/:jobId` | viewer |
 | POST `/boards/:id/ai/jobs` (`{type: "CLUSTER", noteIds}`, `{type: "DIAGRAM", prompt}` or `{type: "SUMMARY"}`) | editor; for a summary commenter |
+| GET `/boards/:id/versions`, `.../versions/:versionId` | commenter |
+| POST `/boards/:id/versions` (`{id, name?}`), `.../versions/:versionId/restore` (`{restoreId}`) | editor |
+| DELETE `/boards/:id/versions/:versionId` (only those saved by hand) | owner |
 | PATCH `/boards/:id` | editor |
 | DELETE `/boards/:id` | owner |
 | POST `/boards/:id/members`; PATCH, DELETE `.../members/:userId` | owner |
@@ -548,7 +639,6 @@ Two people who apply the same result at the same moment both add it. The limit p
 ## Not built yet
 
 - Comments, mentions and notifications.
-- Version history and restoring earlier states.
 - Offline editing that survives closing the tab. Editing during a lost connection works only while the tab stays open.
 - Arrows don't stay attached to shapes.
 - Saved objects of a type this version doesn't know are kept but not shown.

@@ -1,6 +1,7 @@
 import { baseUrl } from "../lib/api.ts";
 import { useSession } from "../lib/session.ts";
 import { createLiveBoard, type LiveBoard } from "./live.ts";
+import { hasUnstoredReports } from "./recovery.ts";
 
 /** How long an unused board stays connected, so that coming straight back doesn't load it again. */
 const LINGER_MS = 1000;
@@ -24,6 +25,7 @@ export function getLiveBoard(userId: string, boardId: string): LiveBoard {
   const existing = boards.get(key);
   if (existing && !existing.live.state.getState().ended) return existing.live;
   const live = createLiveBoard({
+    userId,
     boardId,
     url: liveUrl(),
     // Never join as someone else who has signed in since.
@@ -70,7 +72,8 @@ function closeWhenDone(key: string, entry: OpenBoard) {
   check();
 }
 
-export const hasUnsavedEdits = () => [...boards.values()].some(({ live }) => live.state.getState().unsaved);
+/** Whether closing the tab or signing out would lose something. */
+export const hasUnsavedEdits = () => hasUnstoredReports() || [...boards.values()].some(({ live }) => live.state.getState().unsaved);
 
 // Edits that aren't saved yet exist only in this tab.
 window.addEventListener("beforeunload", (event) => {

@@ -113,6 +113,11 @@ export function createHistory(doc: Y.Doc) {
       reverse("undo");
       undoManager.clear(false, true);
     },
+    /**
+     * Forgets every step. Needed after the board was restored to an earlier version: undoing an older
+     * step on top of that could bring back text or objects that the restore has already brought back.
+     */
+    clear: () => undoManager.clear(),
     /** Identifies the latest step, to find out later whether it still is the latest. */
     latestStep: (): unknown => undoManager.undoStack.at(-1),
     canUndo: () => undoManager.canUndo(),

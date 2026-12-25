@@ -1,11 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
-import type { Role } from "../lib/roles.ts";
+import { ErrorNote, Loading } from "../components/ui.tsx";
+import { canSeeHistory, type Role } from "../lib/roles.ts";
 import { AiAssistant } from "./AiPanel.tsx";
 import { BoardEnded, BoardNotices, LiveStatus } from "./BoardNotices.tsx";
 import { byStackingOrder } from "./changes.ts";
 import { connectCanvas, createLiveCanvas } from "./connectCanvas.ts";
 import { boundsOf, overlaps } from "./geometry.ts";
+import { HistoryPanel, useVersion, VersionBar } from "./HistoryPanel.tsx";
 import type { LiveBoard } from "./live.ts";
 import { ObjectView } from "./ObjectView.tsx";
 import { OthersLayer } from "./OthersLayer.tsx";
@@ -14,7 +16,7 @@ import { getLiveBoard, holdLiveBoard } from "./openBoards.ts";
 import { SelectionBar } from "./SelectionBar.tsx";
 import { SelectionLayer } from "./SelectionLayer.tsx";
 import { boardKey } from "./storage.ts";
-import { CanvasContext, useCanvas, useCanvasStore } from "./store.ts";
+import { CanvasContext, createCanvasStore, useCanvas, useCanvasStore } from "./store.ts";
 import { Toolbar } from "./Toolbar.tsx";
 import { useGestures } from "./useGestures.ts";
 import { useShortcuts } from "./useShortcuts.ts";
@@ -28,10 +30,17 @@ interface BoardCanvasProps {
   userId: string;
   /** Called when the role on the live board is known, and whenever it changes. */
   onRole(role: Role): void;
+  history: HistoryState;
+}
+
+/** Whether the version history is open. The button for it is outside the canvas. */
+interface HistoryState {
+  open: boolean;
+  setOpen(open: boolean): void;
 }
 
 /** The whiteboard for one board. Give it a new `key` when the board or the user changes. */
-export function BoardCanvas({ boardId, userId, onRole }: BoardCanvasProps) {
+export function BoardCanvas({ boardId, userId, onRole, history }: BoardCanvasProps) {
   const [live] = useState(() => getLiveBoard(userId, boardId));
   useEffect(() => holdLiveBoard(live), [live]);
   const { loaded, ended, role } = useStore(live.state);
@@ -41,7 +50,7 @@ export function BoardCanvas({ boardId, userId, onRole }: BoardCanvasProps) {
 
   if (ended) return <BoardEnded live={live} ended={ended} />;
   if (!loaded) return <LoadingBoard />;
-  return <Canvas live={live} boardId={boardId} storageKey={boardKey(userId, boardId)} />;
+  return <Canvas live={live} boardId={boardId} storageKey={boardKey(userId, boardId)} history={history} />;
 }
 
 function LoadingBoard() {
@@ -57,11 +66,35 @@ function LoadingBoard() {
   );
 }
 
-function Canvas({ live, boardId, storageKey }: { live: LiveBoard; boardId: string; storageKey: string }) {
+interface CanvasProps {
+  live: LiveBoard;
+  boardId: string;
+  storageKey: string;
+  history: HistoryState;
+}
+
+function Canvas({ live, boardId, storageKey, history }: CanvasProps) {
   const [store] = useState(() => createLiveCanvas(live));
   useEffect(() => connectCanvas(store, live), [store, live]);
   const readOnly = useStore(store, (s) => s.readOnly);
   const role = useStore(live.state, (s) => s.role);
+  const [shownId, setShownId] = useState<string | null>(null);
+  const reader = canSeeHistory(role) ? role : null;
+  const historyOpen = history.open && reader !== null;
+  const versionId = historyOpen ? shownId : null;
+  // Opening the history again starts with the board, not with what was looked at last time.
+  useEffect(() => {
+    if (!history.open) setShownId(null);
+  }, [history.open]);
+  function showVersion(id: string | null) {
+    // Finish what is being typed or dragged, and stop pointing at things for the others.
+    store.getState().finishEdit();
+    store.getState().commit();
+    store.getState().select([]);
+    store.setState({ pointer: null });
+    setShownId(id);
+    if (id) history.setOpen(true);
+  }
 
   return (
     <CanvasContext value={store}>
@@ -73,16 +106,75 @@ function Canvas({ live, boardId, storageKey }: { live: LiveBoard; boardId: strin
         }}
         className="relative size-full overflow-clip"
       >
-        <Surface />
-        <EmptyHint />
-        {!readOnly && <SelectionBar />}
-        {!readOnly && <Toolbar />}
-        <ZoomControls />
-        <LiveStatus live={live} />
-        <BoardNotices live={live} boardId={boardId} storageKey={storageKey} />
-        <AiAssistant boardId={boardId} role={role} />
+        {versionId && reader ? (
+          <VersionView key={versionId} live={live} boardId={boardId} role={reader} id={versionId} onBack={() => showVersion(null)} />
+        ) : (
+          <>
+            <Surface />
+            <EmptyHint />
+            {!readOnly && <SelectionBar />}
+            {!readOnly && <Toolbar />}
+            <ZoomControls />
+            <LiveStatus live={live} />
+            {/* Next to the open history, not under it. */}
+            <div className={historyOpen ? "sm:absolute sm:inset-y-0 sm:right-[20.5rem] sm:left-0 pointer-events-none" : "contents"}>
+              <BoardNotices live={live} boardId={boardId} storageKey={storageKey} onShowVersion={reader ? showVersion : undefined} />
+            </div>
+          </>
+        )}
+        {historyOpen ? (
+          <HistoryPanel
+            boardId={boardId}
+            role={reader}
+            live={live}
+            shownId={versionId}
+            onShow={showVersion}
+            onClose={() => {
+              showVersion(null);
+              history.setOpen(false);
+            }}
+          />
+        ) : (
+          <AiAssistant boardId={boardId} role={role} />
+        )}
       </div>
     </CanvasContext>
+  );
+}
+
+interface VersionViewProps {
+  live: LiveBoard;
+  boardId: string;
+  role: Role;
+  id: string;
+  onBack(): void;
+}
+
+/** An earlier version in place of the board. It has a store of its own, so nothing here can reach the board. */
+function VersionView({ live, boardId, role, id, onBack }: VersionViewProps) {
+  const { version, objects, error } = useVersion(boardId, id);
+  const store = useMemo(() => objects && createCanvasStore(Object.fromEntries(objects.map((o) => [o.id, o])), true), [objects]);
+  return (
+    <>
+      <VersionBar live={live} boardId={boardId} role={role} version={version} objects={objects} onBack={onBack} />
+      {error && (
+        <div className="grid size-full place-items-center px-8">
+          <ErrorNote>{error}</ErrorNote>
+        </div>
+      )}
+      {!store && !error && <Loading label="Loading this version" />}
+      {store && (
+        <CanvasContext value={store}>
+          <Surface />
+          {objects!.length === 0 && (
+            <p className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted">The board was empty in this version.</p>
+          )}
+          <div className="contents max-sm:hidden">
+            <ZoomControls />
+          </div>
+        </CanvasContext>
+      )}
+    </>
   );
 }
 

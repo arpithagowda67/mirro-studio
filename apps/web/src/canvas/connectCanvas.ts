@@ -10,7 +10,10 @@ export const createLiveCanvas = (live: LiveBoard): CanvasStore =>
 export function connectCanvas(store: CanvasStore, live: LiveBoard): () => void {
   const follow = () => store.getState().setReadOnly(!live.state.getState().editable);
   const stopObjects = live.onObjects((objects) => store.getState().receive(objects));
-  const stopState = live.state.subscribe(follow);
+  const stopState = live.state.subscribe((now, before) => {
+    follow();
+    if (now.restored && now.restored !== before.restored) store.getState().forgetSteps();
+  });
   // Catch up with what happened before this was connected.
   follow();
   store.getState().receive(live.shared.objects());

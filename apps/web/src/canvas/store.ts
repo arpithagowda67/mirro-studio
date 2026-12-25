@@ -67,6 +67,8 @@ export interface CanvasState {
   /** Shows objects saved elsewhere, such as in another tab, with this tab's unsaved changes on top. */
   receive(objects: Objects): void;
   setUnsaved(changes: Changes): void;
+  /** After the shared document has forgotten every undo step. */
+  forgetSteps(): void;
   /** Follows a change of role while the board is open. Drops a drag in progress. */
   setReadOnly(readOnly: boolean): void;
 
@@ -256,6 +258,11 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
         }
       },
       setUnsaved: (unsaved) => set({ unsaved }),
+      forgetSteps() {
+        lastNudge = undefined;
+        set({ hint: null });
+        updateHistory();
+      },
       setReadOnly(readOnly) {
         if (readOnly === get().readOnly) return;
         set({ readOnly, tool: readOnly ? "hand" : "select", pending: null, editingId: null, marquee: null, unsaved: {} });

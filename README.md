@@ -1,0 +1,376 @@
+# Mirro
+
+**A real-time collaborative whiteboard where teams think together, and AI helps turn the result into structure.**
+
+Live demo: **https://mirro-studio.onrender.com** (free hosting: the first visit after a quiet period can take up to a minute, or show an error page once; then reload)
+
+Built for the Accio India AI Open 2026, Round 2 (Full Stack Developer – Scale). For the technical design, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Contents
+
+- [Project status](#project-status)
+- [The problem](#the-problem)
+- [Features](#features)
+- [Known limitations](#known-limitations)
+- [Screenshots](#screenshots)
+- [Technology stack](#technology-stack)
+- [Architecture overview](#architecture-overview)
+- [Local setup](#local-setup)
+- [Environment variables](#environment-variables)
+- [Testing](#testing)
+- [Deployment](#deployment)
+- [Security and permissions](#security-and-permissions)
+- [Future improvements](#future-improvements)
+
+## Project status
+
+As of 25 December 2026:
+
+| Status | What | Where |
+|---|---|---|
+| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API | Branch `feat/realtime-collaboration`, and the live demo, which runs commit `57ba3a5` |
+| **Implemented, not deployed yet** | Version history and restore, with its tests | Branch `feat/realtime-collaboration` only. Tested locally. **The live demo doesn't have it** |
+| **Not built** | Everything under [Future improvements](#future-improvements) | – |
+
+The public `main` branch holds a much earlier version, without the canvas, collaboration or AI.
+
+## The problem
+
+Brainstorms produce dozens of scattered notes. Someone then has to group them, draw the diagram and write down who does what, usually in another tool and after the discussion has moved on.
+
+Mirro keeps this in one place. People edit the same board at the same time, and AI proposes groups, diagrams and summaries. A person reviews each proposal before it touches the board.
+
+| Who it is for | What they use it for |
+|---|---|
+| Product and design teams | Brainstorming, grouping feedback, planning sessions |
+| Engineering teams | Architecture sketches and process flows |
+| Remote and hybrid teams | Workshops where everyone sees each other's cursor and changes |
+| Teachers and facilitators | Shared exercises, with view-only access where needed |
+
+## Features
+
+Everything in this section is implemented. All of it is deployed, except [version history](#version-history).
+
+### Whiteboard
+
+- A pannable, zoomable canvas (10% to 400%) with no fixed edges
+- Sticky notes, text, rectangles, ellipses, arrows (connectors) and titled frames
+- Moving a frame takes along everything completely inside it
+- Multi-select, resize, duplicate, seven colours and keyboard shortcuts
+
+### Real-time collaboration
+
+- Live editing, based on the Yjs shared document
+- Other people's cursors, selections and drags, shown live
+- Changes to different fields of one object combine: one person can move a note while another recolours it
+- Undo and redo of your own edits, without taking away other people's work
+- Editing goes on during a lost connection while the tab stays open. Unsaved edits are sent after reconnecting
+
+### Workspaces and sharing
+
+- Accounts, workspaces and boards
+- Four roles: owner, editor, commenter and viewer, per workspace or per board
+- Share links that give a chosen role (never owner) and can be revoked
+
+### Version history
+
+> **Not deployed yet.** In this repository, but not in the live demo (see [Project status](#project-status)).
+
+- Automatic versions: about every 10 minutes while a board changes, and when the last person leaves if the latest version is at least 2 minutes old
+- Named versions saved by hand
+- Preview of any version without changing the board
+- Restore for everyone at once. The board as it was before is saved first, so a restore can itself be reversed
+- If a restore replaces changes you had not saved yet, they are kept in your browser until you dismiss them. You can copy their text or put them back. An object that the restore removed comes back as a new object on top of the others
+
+### AI assistance (Google Gemini)
+
+| Feature | What it does | Who may ask |
+|---|---|---|
+| Group notes | Sorts 2 to 100 selected sticky notes into titled frames by theme | Editors and owners |
+| Text to diagram | Turns a description into shapes, arrows and labels | Editors and owners |
+| Board summary | Summary, themes, decisions and action items, which can be added to the board | Commenters too; adding it to the board needs an editor |
+
+Every result is a proposal. Nothing on the board changes until someone applies it. Applying it is one undo step, and any editor can take it back later.
+
+### Evaluation API
+
+Optional endpoints for automated tests create a test board with one user per role, and read, create and change its objects. They are off unless `ENABLE_EVAL_API=true`. See [Evaluation API](ARCHITECTURE.md#12-evaluation-api).
+
+## Known limitations
+
+| Area | Limitation |
+|---|---|
+| Version restore (not deployed yet) | At most **3,000 objects**, counting the different objects of the board and the version together. Larger restores are refused before anything changes |
+| Offline edits | They are kept in the open tab only. **Closing or reloading the tab before it reconnects loses them.** The browser warns first |
+| Commenters | Comments, mentions and notifications are **not built**. Besides seeing versions and asking for AI summaries, a commenter can do the same as a viewer |
+| Arrows | They are not attached to shapes. Moving a shape does not move its arrows |
+| Deleted objects | They are hidden, but their content stays in the shared document that board members receive. A board's stored data does not shrink |
+| Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
+| Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
+| Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning was slow (about 7 frames per second in the last measurement) |
+| Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
+| Scale | One server process holds the live connections. Running several permanently is not supported |
+| AI | Free quota, usage limits, and answers that can be incomplete or wrong. One live summary missed an action item |
+| Free hosting | Render's free plan sleeps after 15 minutes without traffic |
+| Not tested | Firefox, Safari and real phones |
+
+## Screenshots
+
+> **Placeholders.** Add real images to the repository and replace the entries below.
+
+| Screenshot to add | What it should show |
+|---|---|
+| _[Screenshot 1: collaborative board]_ | Several people editing, with their cursors |
+| _[Screenshot 2: AI grouping]_ | A proposal under review in the AI panel |
+| _[Screenshot 3: text to diagram]_ | A generated diagram on the board |
+| _[Screenshot 4: version history]_ | An older version in the preview |
+| _[Screenshot 5: sharing]_ | Members, roles and share links |
+
+## Technology stack
+
+Versions are those installed from `package-lock.json`.
+
+| Area | Technology |
+|---|---|
+| Language | TypeScript 7.1.2 on Node.js (22.22 or newer; developed and deployed with 24.24.0) |
+| Frontend | React 19.3.1, React Router 8.5.5, Vite 8.4.5, Tailwind CSS 4.3.5, Zustand 5.1.1, Lucide icons |
+| Collaboration | Yjs 13.6.33 (pinned), `ws` 8.23.4 |
+| Backend | Express 5.3.0, Zod 4.6.7, Pino 10.4.0, Helmet 9.0.0, express-rate-limit 8.7.6 |
+| Sign-in | `jose` 6.3.1 (JWT), scrypt from Node.js |
+| Database | PostgreSQL (developed with 18), Prisma 7.10.1 |
+| AI | Google Gemini (`gemini-3.5-flash-lite` by default) through `@google/genai` 3.12.0 |
+| Tests | Vitest 5.1.2 |
+| Hosting | Render (app) and Neon (PostgreSQL) |
+
+## Architecture overview
+
+Mirro is an npm-workspaces monorepo with three apps and three packages.
+
+| Part | Role |
+|---|---|
+| `apps/web` | The browser app. The canvas shows a local copy of the shared document |
+| `apps/server` | HTTP API and WebSocket server in one process. It can also serve the built website |
+| `apps/worker` | Optional separate process for AI jobs. The API can do this work instead |
+| `packages/board` | The shared document, undo rules and live messages, used by browser and server |
+| `packages/ai` | Gemini client, prompts, answer checks, layout and the job runner |
+| `packages/db` | Prisma schema, migrations and database client |
+
+- **Live editing:** an edit goes into the browser's Yjs document at once and is sent to the server over a WebSocket. The server checks the role and the edit, saves it in PostgreSQL, and only then passes it on and confirms it.
+- **Cursors, selections and drags** travel separately and are never saved.
+- **AI:** requests become jobs in PostgreSQL. A runner asks Gemini, checks the answer and stores a proposal, which a person then applies like any other edit.
+
+Diagrams and details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Local setup
+
+Commands are for **Windows PowerShell**. Run them in the project's root folder.
+
+### 1. Prerequisites
+
+- [Node.js](https://nodejs.org/) 24 (includes npm). The project is developed with 24.24.0. The minimum is 22.22, which React Router requires. The web tests need Node 24 (see [Testing](#testing))
+- [PostgreSQL](https://www.postgresql.org/download/); the project is developed with version 18
+- Git
+
+If PowerShell refuses to run `npm`, use `npm.cmd` instead.
+
+### 2. Get the code and install
+
+```powershell
+git clone --branch feat/realtime-collaboration https://github.com/arpithagowda67/mirro-studio.git
+cd mirro-studio
+npm ci
+npm run db:generate
+```
+
+`db:generate` creates the Prisma client. It needs no database.
+
+This branch also has version history, which the live demo doesn't have yet.
+
+### 3. Set up the database
+
+You need two databases: one for development and one for the tests, which leave their data behind.
+
+**Option A: a separate PostgreSQL just for this project.** This is what `db:start` and `db:stop` control. It lives in `.pgdata/`, which Git ignores, and listens on port 5433. Do this once:
+
+```powershell
+$pg = "C:\Program Files\PostgreSQL\18\bin"
+& "$pg\initdb.exe" -D .pgdata -U mirro -A scram-sha-256 -W -E UTF8   # asks you to choose a password
+Add-Content .pgdata\postgresql.conf "port = 5433"
+npm run db:start
+& "$pg\createdb.exe" -h localhost -p 5433 -U mirro mirro_dev
+& "$pg\createdb.exe" -h localhost -p 5433 -U mirro mirro_test
+```
+
+If PostgreSQL is installed elsewhere, change `$pg` and also run `$env:PG_BIN = $pg` before `db:start` and `db:stop`.
+
+**Option B: a PostgreSQL server you already have.** Create the databases `mirro_dev` and `mirro_test` there. Leave out `db:start` and `db:stop`, and use your server's port in `.env`.
+
+### 4. Create `.env`
+
+```powershell
+Copy-Item .env.example .env
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+Open `.env` and set:
+
+- `DATABASE_URL` and `TEST_DATABASE_URL`: replace `user` and `password` with yours, and check the port
+- `JWT_SECRET`: the random text that the second command printed
+- `GEMINI_API_KEY`: optional. Without it the AI features are off and everything else works. Keys come from [Google AI Studio](https://aistudio.google.com/apikey)
+
+Never commit `.env`.
+
+### 5. Create the tables
+
+```powershell
+# Development database, from DATABASE_URL in .env
+npm run db:deploy
+
+# Test database
+$env:DATABASE_URL = "<the value of TEST_DATABASE_URL>"
+npm run db:deploy
+Remove-Item Env:DATABASE_URL
+```
+
+`db:deploy` changes whatever database `DATABASE_URL` points to. Check it first.
+
+### 6. Start
+
+```powershell
+npm run dev
+```
+
+| Service | Address |
+|---|---|
+| Website | http://localhost:5173 |
+| API and health check | http://localhost:4000/api/health |
+| Worker health check | http://localhost:4100/health |
+
+Open the website and register an account. To try live collaboration, open the same board in a second browser or a private window with another account.
+
+### Useful commands
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | API, worker and website together, restarting on changes |
+| `npm run dev:server`, `dev:worker`, `dev:web` | One of them |
+| `npm run build` | Builds the website into `apps/web/dist` |
+| `npm run typecheck` | Type checks all six workspaces |
+| `npm test` | All automated tests |
+| `npm run db:start`, `npm run db:stop` | Start and stop the project's own PostgreSQL (option A) |
+| `npm run db:generate` | Generates the Prisma client |
+| `npm run db:deploy` | Applies existing migrations |
+| `npm run db:migrate` | Creates a new migration after a schema change |
+
+`mirro.cmd` runs a command with a private copy of Node from `.tools/`, for example `.\mirro npm run dev`. That folder is not in the repository, so a fresh clone uses your installed Node.
+
+To protect live data, `npm run dev`, `db:migrate`, the server tests and the benchmark refuse to run against a database on another computer. `db:deploy` does not have this check, because deployments need it.
+
+## Environment variables
+
+[`.env.example`](.env.example) is the reference. Only the first three have no usable default.
+
+| Variable | Used by | Default | Meaning |
+|---|---|---|---|
+| `DATABASE_URL` | API, worker, migrations | – | PostgreSQL address. **Secret** |
+| `JWT_SECRET` | API | – | Signs sign-in tokens, at least 32 characters. **Secret**. Changing it signs everyone out |
+| `TEST_DATABASE_URL` | Tests | – | A separate database. Only needed for tests |
+| `PORT` | API | `4000` | API port |
+| `WORKER_PORT` | Worker | `4100` | Port of the worker's health check |
+| `WEB_ORIGIN` | API | Render's address of the app, otherwise `http://localhost:5173` | Web addresses that may call the API, separated by commas |
+| `WEB_DIR` | API | empty | Folder of the built website, relative to `apps/server`, if the API should serve it |
+| `ENABLE_EVAL_API` | API | off | `true` turns on the evaluation endpoints |
+| `EVAL_RATE_LIMIT` | API | `300` | Test boards per address in 15 minutes |
+| `TRUST_PROXY` | API | `0` | Number of proxies in front of the API (0 to 9), for correct rate limits |
+| `GEMINI_API_KEY` | API, worker | empty | Google Gemini key. **Secret**. Empty: AI features are off |
+| `GEMINI_MODEL` | API, worker | `gemini-3.5-flash-lite` | Gemini model |
+| `AI_IN_API` | API | off | `true` lets the API work on AI jobs, for hosting without the worker |
+| `AI_USER_HOURLY_LIMIT` | API | `15` | AI requests per person and hour |
+| `AI_DAILY_LIMIT` | API | `300` | AI requests by everyone in 24 hours |
+| `AI_REQUESTS_PER_MINUTE` | API, worker | `10` | Requests to Gemini per minute and process |
+| `AI_MAX_INPUT_CHARS` | API | `30000` | Most text in one AI request |
+| `AI_MAX_OUTPUT_TOKENS` | API, worker | `6000` | Longest answer |
+| `AI_TIMEOUT_SECONDS` | API, worker | `60` | Time limit of one request |
+
+Two optional variables are not in `.env.example`. `VITE_API_URL` is only needed when the website is built for an API on another address. `PG_BIN` is PostgreSQL's program folder for `db:start` and `db:stop`; set it in the terminal, not in `.env`.
+
+## Testing
+
+The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No test calls Gemini.
+
+| Command | What it verifies | Database |
+|---|---|---|
+| `npm test -w @mirro/board` | Shared document, undo and delete rules, restore, AI proposals as edits | no |
+| `npm test -w @mirro/ai` | Checks of AI answers, diagram layout, labels, and the Gemini client against a local stand-in | no |
+| `npm test -w @mirro/server` | Sign-in, roles, sharing, live connections, forged edits, saving, snapshots, version history, evaluation API, AI jobs, shutdown | yes |
+| `npm test -w @mirro/web` | Canvas logic, and the browser's collaboration code against a real server | yes |
+| `npm test -w @mirro/web -- six-users` | Six people on one board | yes |
+| `npm run typecheck` | Types in all workspaces | no |
+| `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
+
+In the last full run (25 December 2026, locally on Windows) all 669 tests passed with Node 24.24.0: 385 server, 160 web, 94 board and 30 AI. On a slow or busy computer some server tests can exceed their 20-second limit. Run the workspaces one after another in that case.
+
+With Node 22.22.0, the server, board and AI tests, the type checks and the build pass too. **Run the web tests with Node 24:** 28 of the 160 fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
+
+Browser checks in Microsoft Edge were run with separate scripts that are not part of this repository. There is no CI pipeline yet.
+
+## Deployment
+
+The demo runs commit `57ba3a5`, without version history, on two free services in Singapore.
+
+| Service | Runs | Setup |
+|---|---|---|
+| [Render](https://render.com) Free | Website, API, live connection and AI jobs, as one web service | [`render.yaml`](render.yaml) |
+| [Neon](https://neon.com) Free | PostgreSQL | Connection string stored as a secret on Render |
+
+To deploy your own copy:
+
+1. Create a Neon project and copy its **direct** connection string, the one without `-pooler`. Migrations need it.
+2. On Render, create a Blueprint from the repository. It reads `render.yaml`. Change the `branch` there if yours is different.
+3. Enter `DATABASE_URL` when Render asks for it. Render generates `JWT_SECRET` itself.
+4. For the AI features, add `GEMINI_API_KEY` and `AI_IN_API=true` on Render. They are not in `render.yaml`.
+5. Start the deployment. The build installs packages, generates the Prisma client, builds the website and **applies new migrations** to `DATABASE_URL`.
+
+Pushing does not deploy, because automatic deployment is off in `render.yaml`. Start later deployments by hand on Render.
+
+`render.yaml` turns on the evaluation API and sets `TRUST_PROXY=3`, which was measured for the demo. For your own deployment, turn the evaluation API off unless you need it, and check that the proxy count fits.
+
+**Limits of the free plans**
+
+- Render's free app has 0.1 CPU and 512 MB of memory. It sleeps after 15 minutes without traffic, and waking up can take up to a minute.
+- There is room for one app only, so the worker is not deployed. `AI_IN_API=true` replaces it.
+- Neon's database sleeps when idle. Render's health check asks for a file instead of the database, so that it can.
+
+## Security and permissions
+
+The website hides what a role cannot do, but **the server decides**, for every request and every edit.
+
+| | Viewer | Commenter | Editor | Owner |
+|---|:-:|:-:|:-:|:-:|
+| Open a board, follow live, show a cursor | ✓ | ✓ | ✓ | ✓ |
+| See versions, ask for an AI summary | | ✓ | ✓ | ✓ |
+| Edit objects, undo, rename the board, ask for groups and diagrams | | | ✓ | ✓ |
+| Save and restore versions | | | ✓ | ✓ |
+| Manage members and share links, delete saved versions, delete the board | | | | ✓ |
+
+- **Roles are read from the database** for every request and every saved batch of edits, never from the token. A lowered role takes effect on boards that are already open.
+- **No edits in someone else's name:** the server records which user each editing session belongs to and refuses edits that act for another.
+- **Passwords** are stored as scrypt hashes. Changing a password ends all other sign-ins.
+- **Rate limits** protect sign-in, registration, evaluation boards and AI requests.
+- **The Gemini key stays on the server.** It is never sent to the browser or written to the logs. Board text is sent to Gemini as data, separate from the instructions, and every answer is checked before it can become a proposal.
+- **Privacy of AI requests:** the text used is sent to Google Gemini's free service, which may use it to improve its products. The AI panel says so. Do not use AI on confidential boards.
+- **Trade-off:** the sign-in token is kept in the browser's `localStorage`, so a script injected into the page could read it.
+
+## Future improvements
+
+None of this is built yet:
+
+- Comments, mentions and notifications. The database tables exist, but nothing uses them
+- Storing unsent edits, so that they survive closing the tab
+- Dropping only the refused edit instead of all unsaved ones
+- Permanent removal of deleted objects
+- Arrows that stay attached to shapes
+- Faster drawing of large boards
+- Permanent use of several servers, with a message channel between them
+- Board templates and recent activity
+- Tests in Firefox, Safari and on phones, and a CI pipeline

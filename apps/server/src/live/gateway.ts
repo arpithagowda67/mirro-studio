@@ -11,7 +11,9 @@ import {
 import type { PrismaClient } from "@mirro/db";
 import { expiryOf, type TokenService } from "../auth/tokens.ts";
 import { HttpError } from "../errors.ts";
-import { Room, RoomFailed, type Connection, type ImportResult, type Requester } from "./room.ts";
+import {
+  Room, RoomFailed, type Connection, type ImportResult, type Requester, type RestoreAnswer, type RestoreSource,
+} from "./room.ts";
 
 export const LIVE_PATH = "/api/live";
 const MAX_MESSAGE = 5 * 1024 * 1024;
@@ -27,6 +29,7 @@ const joinMessage = z.object({
   token: z.string().max(4096),
   boardId: z.uuid(),
   vector: z.base64(),
+  hearsRestores: z.boolean().optional(),
 }) satisfies z.ZodType<JoinMessage>;
 
 const number = z.number().min(-1e9).max(1e9);
@@ -53,6 +56,10 @@ export interface LiveOptions {
   syncEveryMs?: number;
   /** After how many saved edits a board gets a new snapshot. */
   snapshotEvery?: number;
+  /** While a board is edited, how long after the latest version to make the next. */
+  versionEveryMs?: number;
+  /** The same for when the last person leaves. */
+  versionOnLeaveMs?: number;
 }
 
 export interface LiveDeps extends LiveOptions {
@@ -79,10 +86,15 @@ export interface BoardAccess {
   read<T>(boardId: string, by: Requester, show: (doc: Y.Doc) => T): Promise<T>;
   /** Resolves once the edit is saved. See `ApiEdit` for what `make` has to be like. */
   edit<T>(boardId: string, by: Requester, make: (doc: Y.Doc) => T): Promise<T>;
+  /** Saves the board as a version with this ID. Repeating it with the same ID does nothing. */
+  saveVersion(boardId: string, by: Requester, id: string, name?: string): Promise<void>;
+  /** Restores a version. Everything happens or nothing. Repeating it with the same ID does nothing. */
+  restore(boardId: string, by: Requester, id: string, version: RestoreSource): Promise<RestoreAnswer>;
 }
 
 /** The live connections of this server: who is connected to which board. */
-export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000, syncEveryMs = 5_000, snapshotEvery = 500 }: LiveDeps) {
+export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000, checkEveryMs = 30_000, syncEveryMs = 5_000, snapshotEvery = 500, versionEveryMs = 10 * 60_000, versionOnLeaveMs = 2 * 60_000 }: LiveDeps) {
+  const every = { snapshotEdits: snapshotEvery, versionMs: versionEveryMs, versionOnLeaveMs };
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
   const rooms = new Map<string, Room>();
   let closing = false;
@@ -90,7 +102,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   function roomOf(boardId: string): Room {
     let room = rooms.get(boardId);
     if (!room) {
-      const created: Room = new Room(boardId, db, log, snapshotEvery, (err) => {
+      const created: Room = new Room(boardId, db, log, every, (err) => {
         if (err) log.error({ err, boardId }, "Live board failed; everyone on it has to reconnect");
         if (rooms.get(boardId) === created) rooms.delete(boardId);
       });
@@ -102,7 +114,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   async function join(socket: WebSocket, message: string) {
     const parsed = joinMessage.safeParse(parseJson(message));
     if (!parsed.success) return socket.close(CLOSE.badMessage);
-    const { token, boardId, vector } = parsed.data;
+    const { token, boardId, vector, hearsRestores = false } = parsed.data;
     // Edits have to wait for `joined`. Ignoring early ones would lose them without anyone noticing.
     const tooEarly = () => socket.close(CLOSE.badMessage);
     socket.on("message", tooEarly);
@@ -118,6 +130,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
       color: user.color,
       tokenVersion: user.tokenVersion,
       expiresAt: expiryOf(token),
+      hearsRestores,
       isOpen: () => socket.readyState === socket.OPEN,
       isBehind: () => socket.bufferedAmount > MAX_BEHIND,
       send(message) {
@@ -213,6 +226,17 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   const boards: BoardAccess = {
     read: (boardId, by, show) => useRoom(boardId, (room) => room.read(by, show)),
     edit: (boardId, by, make) => useRoom(boardId, (room) => room.edit(by, make)),
+    saveVersion: (boardId, by, id, name) => useRoom(boardId, (room) => room.saveVersion(by, id, name)),
+    // Only one try. A second one would keep everyone waiting again, most likely for nothing.
+    async restore(boardId, by, id, version) {
+      if (closing) throw new HttpError(503, "The server is restarting. Nothing was restored. Please try again.");
+      try {
+        return await roomOf(boardId).restore(by, id, version);
+      } catch (error) {
+        if (!(error instanceof RoomFailed)) throw error;
+        throw new HttpError(503, "The server couldn't confirm that the version was restored. Please look at the board, and try again if it wasn't.");
+      }
+    },
   };
 
   function upgrade(req: IncomingMessage, stream: Duplex, head: Buffer) {

@@ -1,20 +1,23 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import type { Logger } from "pino";
 import {
-  CLOSE, hasOnlyKnownParts, importObjects, isAcceptable, reviewChanges, toBase64,
-  type CanvasObject, type CloseCode, type Presence, type Review, type ServerMessage,
+  CLOSE, countTogether, hasOnlyKnownParts, importObjects, isAcceptable, readObjects, RESTORE_LIMIT, restoreInSteps, reviewChanges, toBase64, tooLargeToRestore,
+  type CanvasObject, type CloseCode, type Presence, type RestoreResult, type Review, type ServerMessage,
 } from "@mirro/board";
-import type { PrismaClient, Role } from "@mirro/db";
+import type { Prisma, PrismaClient, Role, VersionKind } from "@mirro/db";
 import { hasRole, liveDenial, loadBoardAccess, lockBoardAccess, type LiveAccess, type LiveUser } from "../access.ts";
 import { HttpError } from "../errors.ts";
 import { PresenceBoard, type Participant } from "./presence.ts";
 import {
   isIncomplete, loadBoard, loadLater, lockSaving, removeCovered, saveSnapshot, UnknownEdits, type Stored,
 } from "./storage.ts";
+import { addVersion, KEEP, latestRestore, loadHistory, momentInSteps, momentOf, pause, type History } from "./versions.ts";
 
 /** One browser tab that is connected to a board. */
 export interface Connection extends LiveUser, Participant {
+  /** Whether it can be told about a restore. Tabs opened before that existed can't. */
+  readonly hearsRestores: boolean;
   send(message: ServerMessage | Uint8Array): void;
   close(code: CloseCode): void;
   isOpen(): boolean;
@@ -30,6 +33,25 @@ export interface ImportResult {
   added: number;
   /** How many the board already knew, from an earlier import. They were left as they are, even if deleted. */
   known: number;
+}
+
+/** The version to restore. */
+export interface RestoreSource {
+  objects: CanvasObject[];
+  createdAt: Date;
+}
+export interface RestoreAnswer extends RestoreResult {
+  /** The version with the board as it was before, or null if the board already looked like that. */
+  beforeId: string | null;
+}
+
+/** How often to store the board as a whole. */
+export interface Rhythm {
+  /** After how many saved edits to make a new snapshot. */
+  snapshotEdits: number;
+  /** While people edit, how long after the latest version to make the next, and the same for when the last one leaves. */
+  versionMs: number;
+  versionOnLeaveMs: number;
 }
 
 /** An update from a browser. */
@@ -64,19 +86,26 @@ interface Loaded extends Stored {
   review: () => Review;
   /** Which user each session belongs to: the first one to write with it. */
   owners: Map<string, string>;
+  history: History;
 }
+
+type LoadDb = Pick<PrismaClient, "board" | "boardUpdate" | "boardSnapshot" | "boardSession" | "boardVersion">;
 
 /** What is known about a connection once it is in the room. */
 interface Member {
   role: Role;
   saved: number;
+  /** When something last arrived from an old tab that is about to be closed. See `#retire`. */
+  retiring?: number;
 }
 
 /** In milliseconds: how long to wait for a database connection, and how long saving may take. */
 const TRANSACTION = { maxWait: 5_000, timeout: 10_000 };
 /** How long a board stays loaded after an API request, so that the next one doesn't have to load it again. */
 const KEEP_MS = 30_000;
-/** How long to wait before trying again after a snapshot failed. */
+/** How long an old tab has to be quiet before it is closed after a restore, and when to stop waiting for that. */
+const RETIRE_MS = { quiet: 700, longest: 3_000 };
+/** How long to wait before trying again after a snapshot or a version failed. */
 const SNAPSHOT_RETRY_MS = 30_000;
 
 class RejectedUpdate extends Error {
@@ -118,13 +147,16 @@ export class Room {
   #nextSnapshot = 0;
   /** The snapshot that is being made, if any. */
   #snapshot: Promise<void> | null = null;
+  #nextVersion = 0;
+  /** The automatic version that is being saved, if any. */
+  #version: Promise<void> | null = null;
+  #closing = false;
 
   constructor(
     private readonly boardId: string,
     private readonly db: PrismaClient,
     private readonly log: Logger,
-    /** After how many saved edits to make a new snapshot. */
-    private readonly snapshotEvery: number,
+    private readonly every: Rhythm,
     /** Called when nobody is here and nothing is left to do, or when the room can't go on. */
     private readonly onDone: (error?: unknown) => void,
   ) {}
@@ -135,7 +167,7 @@ export class Room {
       const access = (await loadBoardAccess(this.db, this.boardId, [connection.userId])).get(connection.userId);
       const denial = liveDenial(connection, access, "VIEWER");
       if (denial) return connection.close(denial);
-      const { doc } = await this.#current();
+      const { doc, history } = await this.#current();
       let missing: Uint8Array;
       try {
         missing = Y.encodeStateAsUpdate(doc, vector);
@@ -146,7 +178,9 @@ export class Room {
       if (!connection.isOpen()) return;
       const { role } = access!;
       this.#present.set(connection, { role, saved: 0 });
-      connection.send({ type: "joined", role, vector: toBase64(Y.encodeStateVector(doc)) });
+      connection.send({ type: "joined", role, vector: toBase64(Y.encodeStateVector(doc)), restored: history.restored });
+      // An old tab that had the board open before can't tell whether that was before the restore.
+      if (history.restored && Y.decodeStateVector(vector).size > 0) this.#retire(connection);
       connection.send(missing);
       this.#presence.enter(connection);
     }, connection);
@@ -160,6 +194,8 @@ export class Room {
 
   /** Takes in an update. Those that arrive while others are being saved are saved together. */
   receive(from: Connection, update: Uint8Array): void {
+    const member = this.#present.get(from);
+    if (member?.retiring) member.retiring = Date.now();
     this.#enqueue({ from, update });
   }
 
@@ -222,6 +258,34 @@ export class Room {
     return result;
   }
 
+  /** Saves the board as it is now, in turn with the edits. */
+  saveVersion(by: Requester, id: string, name?: string): Promise<void> {
+    return this.#ask(async () => {
+      const row = await this.db.$transaction(async (tx) => {
+        await lockSaving(tx, this.boardId);
+        const board = await this.#current(tx);
+        const access = (await lockBoardAccess(tx, this.boardId, [by.userId])).get(by.userId);
+        const refusal = refusalFor(by, access, "EDITOR");
+        if (refusal) throw refusal;
+        if (await this.#hasVersion(tx, id, "MANUAL")) return null;
+        if ((await tx.boardVersion.count({ where: { boardId: this.boardId, kind: "MANUAL" } })) >= KEEP.MANUAL) {
+          throw new HttpError(409, `A board can keep ${KEEP.MANUAL} saved versions. The owner has to delete one first.`);
+        }
+        return addVersion(tx, this.boardId, momentOf(board), board.owners, { id, kind: "MANUAL", name, createdById: by.userId });
+      }, TRANSACTION);
+      if (row) this.#noteVersion(row);
+    });
+  }
+
+  /**
+   * Makes the board look like an earlier version, as one new edit. In one transaction, the board as it
+   * was is saved as a version too, so either both are there or nothing has happened. Edits that are
+   * still on their way are saved after it and merged like any others.
+   */
+  restore(by: Requester, id: string, version: RestoreSource): Promise<RestoreAnswer> {
+    return this.#ask(() => this.#restore(by, id, version));
+  }
+
   /** Shows the others where someone points and what they do. Only people who may edit can drag objects. */
   showPresence(from: Connection, { drag, ...change }: Partial<Presence>): void {
     const member = this.#present.get(from);
@@ -254,7 +318,7 @@ export class Room {
         const denial = liveDenial(connection, now, "VIEWER");
         const member = this.#present.get(connection);
         if (denial) this.#remove(connection, denial);
-        else if (member && member.role !== now!.role) {
+        else if (member && !member.retiring && member.role !== now!.role) {
           member.role = now!.role;
           connection.send({ type: "role", role: member.role });
           if (!hasRole(member.role, "EDITOR")) this.#presence.update(connection, { drag: [] });
@@ -268,8 +332,27 @@ export class Room {
     await this.#run(async () => {
       for (const connection of [...this.#present.keys()]) this.#remove(connection, code);
       this.#keepUntil = 0;
+      this.#closing = true;
     });
-    await this.#snapshot;
+    await Promise.all([this.#snapshot, this.#version]);
+  }
+
+  /** Does something in turn that someone asked for. Unlike other failures, a refusal is only their problem. */
+  async #ask<T>(task: () => Promise<T>): Promise<T> {
+    this.#keep();
+    let answer: { value: T } | undefined;
+    let refusal: HttpError | undefined;
+    await this.#run(async () => {
+      try {
+        answer = { value: await task() };
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        refusal = error;
+      }
+    });
+    if (refusal) throw refusal;
+    if (!answer) throw new RoomFailed();
+    return answer.value;
   }
 
   #run(task: () => Promise<void>, joining?: Connection): Promise<void> {
@@ -280,6 +363,7 @@ export class Room {
         else {
           await task();
           this.#snapshotIfDue();
+          this.#versionIfDue(this.every.versionMs);
         }
       } catch (error) {
         joining?.close(CLOSE.tryAgain);
@@ -298,7 +382,7 @@ export class Room {
    */
   #snapshotIfDue() {
     const board = this.#board;
-    if (!board || this.#snapshot || (board.tail < this.snapshotEvery && !board.damaged) || Date.now() < this.#nextSnapshot) return;
+    if (!board || this.#snapshot || (board.tail < this.every.snapshotEdits && !board.damaged) || Date.now() < this.#nextSnapshot) return;
     // Counts as a task, so that the room stays until it is done.
     this.#tasks++;
     this.#snapshot = saveSnapshot(this.db, this.boardId, board)
@@ -315,11 +399,58 @@ export class Room {
       });
   }
 
+  /**
+   * Saves an automatic version if the latest one is older than `age` and the board has changed since.
+   * Like a snapshot, it takes the board as it is between two tasks, and nobody waits for it. If it
+   * fails, only the history lacks something. Returns whether it has begun.
+   */
+  #versionIfDue(age: number): boolean {
+    const board = this.#board;
+    if (!board || this.#version || this.#outdated || this.#closing || board.lastId <= board.history.upTo) return false;
+    if (Date.now() < Math.max(this.#nextVersion, board.history.at + age)) return false;
+    this.#tasks++;
+    const moment = momentOf(board);
+    this.#version = this.db
+      .$transaction(async (tx) => {
+        await lockSaving(tx, this.boardId);
+        // Another server may have made one meanwhile, or the board may just have been deleted.
+        const history = await loadHistory(tx, this.boardId);
+        const gone = !(await tx.board.findUnique({ where: { id: this.boardId }, select: { id: true } }));
+        if (gone || history.upTo >= moment.lastId) return { createdAt: new Date(history.at), lastUpdateId: moment.lastId };
+        return addVersion(tx, this.boardId, moment, board.owners, { id: randomUUID(), kind: "AUTO" });
+      }, TRANSACTION)
+      .then((row) => this.#noteVersion(row))
+      .catch((err: unknown) => {
+        this.#nextVersion = Date.now() + SNAPSHOT_RETRY_MS;
+        this.log.warn({ err, boardId: this.boardId }, "Could not save a version of a board; trying again later");
+      })
+      .finally(() => {
+        this.#version = null;
+        this.#tasks--;
+        this.#checkDone();
+      });
+    return true;
+  }
+
+  #noteVersion({ createdAt, lastUpdateId }: { createdAt: Date; lastUpdateId: bigint }) {
+    const { history } = this.#board!;
+    if (lastUpdateId < history.upTo) return;
+    history.at = createdAt.getTime();
+    history.upTo = lastUpdateId;
+  }
+
+  /** Whether the version exists already, because this request is a repeated one. */
+  async #hasVersion(tx: Pick<Prisma.TransactionClient, "boardVersion">, id: string, kind: VersionKind): Promise<boolean> {
+    const row = await tx.boardVersion.findUnique({ where: { id }, select: { boardId: true, kind: true } });
+    if (row && (row.boardId !== this.boardId || row.kind !== kind)) throw new HttpError(409, "This ID is already in use");
+    return row !== null;
+  }
+
   #checkDone() {
     clearTimeout(this.#keepTimer);
     if (this.#tasks > 0 || this.#present.size > 0 || this.#failed) return;
     const wait = this.#keepUntil - Date.now();
-    if (wait <= 0) return this.onDone();
+    if (wait <= 0) return this.#versionIfDue(this.every.versionOnLeaveMs) ? undefined : this.onDone();
     this.#keepTimer = setTimeout(() => this.#checkDone(), wait);
     this.#keepTimer.unref();
   }
@@ -347,24 +478,26 @@ export class Room {
     connection.close(code);
   }
 
-  async #load(db: Pick<PrismaClient, "boardUpdate" | "boardSnapshot" | "boardSession"> = this.db): Promise<Loaded> {
+  async #load(db: LoadDb = this.db): Promise<Loaded> {
     const stored = await loadBoard(db, this.boardId, this.log);
     const sessions = await db.boardSession.findMany({ where: { boardId: this.boardId } });
     return {
       ...stored,
       review: reviewChanges(stored.doc),
       owners: new Map(sessions.map(({ session, userId }) => [session, userId])),
+      history: await loadHistory(db, this.boardId),
     };
   }
 
   /** The board as it is in the database now, with everything that other servers have saved. */
-  async #current(db: Pick<PrismaClient, "boardUpdate" | "boardSnapshot" | "boardSession" | "$queryRaw"> = this.db): Promise<Loaded> {
+  async #current(db: LoadDb & Pick<PrismaClient, "$queryRaw"> = this.db): Promise<Loaded> {
     const board = this.#board;
     if (!board) return (this.#board = await this.#load(db));
     const later = this.#outdated ? null : await loadLater(db, this.boardId, board.lastId);
     if (later?.length === 0) return board;
     if (later) {
       const sessions = await db.boardSession.findMany({ where: { boardId: this.boardId } });
+      const restored = await latestRestore(db, this.boardId);
       const update = Y.mergeUpdates(later.map(({ data }) => data));
       Y.applyUpdate(board.doc, update);
       board.review(); // The other server has already checked it.
@@ -372,6 +505,8 @@ export class Room {
       if (!isIncomplete(board.doc)) {
         board.tail += later.length;
         board.lastId = later.at(-1)!.id;
+        this.#announce(board.history.restored?.id, restored);
+        board.history.restored = restored;
         this.#sendAll(update);
         return board;
       }
@@ -386,9 +521,42 @@ export class Room {
   /** Goes on with a copy that was just loaded. `known` is what people here have at least, if that is certain. */
   #adopt(fresh: Loaded, known?: Uint8Array) {
     const news = this.#board !== null && fresh.lastId > this.#board.lastId;
+    if (news) this.#announce(this.#board!.history.restored?.id, fresh.history.restored);
     this.#board = fresh;
     this.#outdated = false;
     if (news) this.#sendAll(Y.encodeStateAsUpdate(fresh.doc, known));
+  }
+
+  /** Tells people about a restore they don't know of. Must come right before the update that shows it. */
+  #announce(known: string | undefined, restored: History["restored"]) {
+    if (!restored || restored.id === known) return;
+    for (const connection of [...this.#present.keys()]) {
+      if (connection.hearsRestores) connection.send({ type: "restored", ...restored });
+      else this.#retire(connection);
+    }
+  }
+
+  /**
+   * Makes a tab that was opened before restores existed load the board afresh. Otherwise it would keep
+   * undo steps that no longer fit, and could write restored text twice. It understands two things that
+   * help: a role without the right to edit stops editing and undo at once, and `conflict` makes it
+   * drop its copy and its undo history, and join again. In between, everything it has already made
+   * still arrives and is saved, because its role here stays what it was.
+   */
+  #retire(connection: Connection) {
+    const member = this.#present.get(connection);
+    if (connection.hearsRestores || !member || member.retiring) return;
+    connection.send({ type: "role", role: "VIEWER" });
+    const start = (member.retiring = Date.now());
+    const wait = () => {
+      if (!this.#present.has(connection)) return;
+      const now = Date.now();
+      if (now - member.retiring! < RETIRE_MS.quiet && now - start < RETIRE_MS.longest) return void setTimeout(wait, 100).unref();
+      void this.#run(async () => {
+        if (this.#present.has(connection)) this.#remove(connection, CLOSE.conflict);
+      });
+    };
+    setTimeout(wait, RETIRE_MS.quiet).unref();
   }
 
   #sendAll(update: Uint8Array) {
@@ -470,6 +638,91 @@ export class Room {
     board.review();
     this.#adopt(board, this.#board ? Y.encodeStateVector(this.#board.doc) : undefined);
     return { added, known: objects.length - added };
+  }
+
+  /**
+   * All the work is done before the transaction, with pauses, so that a large board neither runs into
+   * the time limit nor keeps the server from answering others. The transaction only checks once more
+   * and stores what is ready.
+   *
+   * Meanwhile the document is ahead of the database. Nobody can see that, because everything else on
+   * this board waits for its turn. Whatever goes wrong, the document is thrown away and loaded again,
+   * and people here stay connected.
+   */
+  async #restore(by: Requester, id: string, version: RestoreSource): Promise<RestoreAnswer> {
+    const nothing = { changed: 0, removed: 0, returned: 0 };
+    const board = await this.#current();
+    const access = (await loadBoardAccess(this.db, this.boardId, [by.userId])).get(by.userId);
+    const refusal = refusalFor(by, access, "EDITOR");
+    if (refusal) throw refusal;
+    if (await this.#hasVersion(this.db, id, "BEFORE_RESTORE")) return { ...nothing, beforeId: id };
+    const count = countTogether(Object.values(readObjects(board.doc)), version.objects);
+    if (count > RESTORE_LIMIT) throw new HttpError(413, `${tooLargeToRestore(count)} Nothing was changed.`);
+    const before = await momentInSteps(board);
+
+    try {
+      const { doc, owners } = board;
+      const session = this.#apiSession(by.userId);
+      doc.clientID = session;
+      const updates: Uint8Array[] = [];
+      const collect = (part: Uint8Array) => updates.push(part);
+      doc.on("update", collect);
+      const steps = restoreInSteps(doc, version.objects);
+      let step = steps.next();
+      for (; !step.done; step = steps.next()) await pause();
+      doc.off("update", collect);
+      if (updates.length === 0) return { ...nothing, beforeId: null };
+
+      // Who did what isn't checked, because taking back deletions of others is what a restore is for.
+      const { damage, touched } = board.review();
+      let fits = !damage && !isIncomplete(doc) && hasOnlyKnownParts(doc);
+      let checked = 0;
+      for (const object of touched) {
+        fits &&= isAcceptable(doc, object);
+        if (++checked % 200 === 0) await pause();
+      }
+      if (!fits) throw new HttpError(422, "This version can't be restored. Nothing was changed.");
+      const update = new Uint8Array(Y.mergeUpdates(updates));
+
+      const { lastId, saved, restored } = await this.db.$transaction(async (tx) => {
+        await lockSaving(tx, this.boardId);
+        const access = (await lockBoardAccess(tx, this.boardId, [by.userId])).get(by.userId);
+        const refusal = refusalFor(by, access, "EDITOR");
+        if (refusal) throw refusal;
+        // Only while a new version is deployed: the other server has saved something meanwhile, which
+        // would be missing in the version from before.
+        if ((await loadLater(tx, this.boardId, before.lastId))?.length !== 0) {
+          throw new HttpError(409, "The board was changed at the same moment. Nothing was restored. Please try again.");
+        }
+        const saved = await addVersion(tx, this.boardId, before, owners, {
+          id, kind: "BEFORE_RESTORE", createdById: by.userId, restoredTo: version.createdAt,
+        });
+        if (!owners.has(String(session))) {
+          await tx.boardSession.create({ data: { boardId: this.boardId, session: String(session), userId: by.userId } });
+        }
+        const row = await tx.boardUpdate.create({ data: { boardId: this.boardId, data: update }, select: { id: true } });
+        return { lastId: row.id, saved, restored: await latestRestore(tx, this.boardId) };
+      }, TRANSACTION);
+
+      // Committed. Everyone here gets the news first and then the restored board.
+      owners.set(String(session), by.userId);
+      board.lastId = lastId;
+      board.tail++;
+      this.#noteVersion(saved);
+      this.#announce(board.history.restored?.id, restored);
+      board.history.restored = restored;
+      this.#sendAll(update);
+      return { ...step.value, beforeId: id };
+    } catch (error) {
+      // The session number may have been used for something that nobody will ever see.
+      this.#apiSessions.delete(by.userId);
+      // If it was saved after all, this also shows it to everyone. If this fails too, so does the room.
+      this.#adopt(await this.#load());
+      if (error instanceof HttpError) throw error;
+      this.log.warn({ err: error, boardId: this.boardId }, "Could not restore a version of a board");
+      if (await this.#hasVersion(this.db, id, "BEFORE_RESTORE")) return { ...nothing, beforeId: id };
+      throw new HttpError(503, "The server couldn't finish restoring this version, so the board wasn't changed. You can try again.");
+    }
   }
 
   /** Checks and saves a batch in one transaction, then sends it out. */

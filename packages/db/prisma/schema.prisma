@@ -30,6 +30,12 @@ enum AiJobStatus {
   FAILED
 }
 
+enum VersionKind {
+  AUTO
+  MANUAL
+  BEFORE_RESTORE
+}
+
 enum NotificationType {
   MENTION
   REPLY
@@ -163,16 +169,27 @@ model BoardSnapshot {
   @@unique([boardId, lastUpdateId])
 }
 
-/// A restorable point in history. Never removed by compaction.
+/// A restorable point in history. Never removed by compaction, only by the limits in live/versions.ts.
 model BoardVersion {
-  id          String   @id @default(uuid())
-  boardId     String
-  name        String?
-  state       Bytes
-  createdById String?
-  createdAt   DateTime @default(now())
-  board       Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
-  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  id           String      @id @default(uuid())
+  boardId      String
+  kind         VersionKind @default(AUTO)
+  name         String?
+  /// The visible objects, compressed, behind a checksum.
+  state        Bytes
+  objectCount  Int         @default(0)
+  /// The last edit this version contains.
+  lastUpdateId BigInt      @default(0)
+  /// Yjs state vector of the board at that moment. Shows who wrote between two versions.
+  vector       Bytes?
+  /// IDs of the users who edited the board since the version before.
+  contributors String[]    @default([])
+  /// Only for BEFORE_RESTORE: when the version was made that the board was restored to.
+  restoredTo   DateTime?
+  createdById  String?
+  createdAt    DateTime    @default(now())
+  board        Board       @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdBy    User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([boardId, createdAt])
 }

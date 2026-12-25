@@ -13,7 +13,8 @@ import { isCanvasObject, OBJECT_TYPES, type CanvasObject, type Changes, type Obj
 // something erased. An object can be off the board for two reasons, each with its own field:
 //
 //   deletedBy:<session>  That session deleted it. This always wins: no edit, however late, brings it
-//                        back. Only the same session's undo takes the mark away. Every session has its
+//                        back. Only the same session's undo takes the mark away, or the server when it
+//                        restores an earlier version (see restore.ts). Every session has its
 //                        own mark, so nothing another person does at the same moment can replace it.
 //   hiddenBy             The session that created it has undone that. This gives way to anyone else's
 //                        edit, so that undo can't destroy work its author hadn't received yet.
@@ -25,7 +26,7 @@ type SharedObject = Y.Map<unknown>;
 type Session = string;
 
 export const HIDDEN_BY = "hiddenBy";
-const DELETED_BY = "deletedBy:";
+export const DELETED_BY = "deletedBy:";
 export const isDeletion = (field: string) => field.startsWith(DELETED_BY);
 /** Whether a field only says if the object is on the board, and isn't part of its content. */
 export const isMark = (field: string) => field === HIDDEN_BY || isDeletion(field);
@@ -142,7 +143,7 @@ export function addObject(doc: Y.Doc, { id, ...fields }: { id: string }, { hidde
 export const showObject = (doc: Y.Doc, id: string) => void objectsOf(doc).get(id)?.set(HIDDEN_BY, false);
 
 /** Returns whether anything changed. */
-function changeFields(shared: SharedObject, fields: Record<string, unknown>): boolean {
+export function changeFields(shared: SharedObject, fields: Record<string, unknown>): boolean {
   let changed = false;
   for (const [name, value] of Object.entries(fields)) {
     const current = shared.get(name);

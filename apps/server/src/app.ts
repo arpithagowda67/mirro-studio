@@ -11,6 +11,7 @@ import { evalObjectRoutes, evalSessionRoute } from "./boards/evaluation.ts";
 import { importRoutes, isImportPath } from "./boards/import.ts";
 import { boardRoutes } from "./boards/routes.ts";
 import { sharingRoutes } from "./boards/sharing.ts";
+import { versionRoutes } from "./boards/versions.ts";
 import type { Config } from "./config.ts";
 import { errorHandler, notFound } from "./errors.ts";
 import type { AccessChanged, BoardAccess, ImportBoard } from "./live/gateway.ts";
@@ -58,6 +59,7 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   app.use("/api", boardRoutes(db, accessChanged));
   app.use("/api", sharingRoutes(db, accessChanged));
   app.use("/api", importRoutes(db, importBoard));
+  app.use("/api", versionRoutes(db, boards));
   app.use("/api", aiRoutes({ db, boards, config, jobAdded }));
   if (config.ENABLE_EVAL_API) app.use("/api", evalObjectRoutes(db, boards));
 

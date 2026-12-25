@@ -19,6 +19,18 @@ export interface JoinMessage {
   token: string;
   boardId: string;
   vector: string;
+  /** This browser understands `restored`. One that was opened before that existed must not get it. */
+  hearsRestores?: boolean;
+}
+
+/** The board was restored to an earlier version. */
+export interface Restored {
+  /** The version with the board as it was right before. Also identifies the restore. */
+  id: string;
+  /** Who did it, or null if that account is gone. */
+  by: string | null;
+  /** When the version was made that the board went back to. */
+  to: string;
 }
 
 /** How an object looks while someone drags, resizes or draws it. Only the fields that change. */
@@ -60,7 +72,10 @@ export const PRESENCE_LIMITS = {
 } as const;
 
 export type ServerMessage =
-  | { type: "joined"; role: Role; vector: string }
+  /** `restored` is the latest restore, so that someone who was away finds out. */
+  | { type: "joined"; role: Role; vector: string; restored?: Restored | null }
+  /** Comes right before the update with the restored board. */
+  | ({ type: "restored" } & Restored)
   /** Your role on the board has changed. */
   | { type: "role"; role: Role }
   /** Others on the board: everyone if `all`, otherwise only who came, changed something or left. */

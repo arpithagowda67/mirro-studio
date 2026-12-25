@@ -54,11 +54,11 @@ export function closeEveryone() {
 }
 
 /** Someone with the board open in the real canvas, minus the drawing on screen. */
-export async function openCanvas(api: TestApi, boardId: string, user: { token: string }, { silenceMs = 15_000 } = {}) {
+export async function openCanvas(api: TestApi, boardId: string, user: { id?: string; token: string }, { silenceMs = 15_000 } = {}) {
   const network = await startNetwork(api);
   const token = { value: user.token as string | null };
   const live = createLiveBoard({
-    boardId, url: network.url, getToken: () => token.value, retryMs: { first: 30, longest: 200 }, silenceMs,
+    userId: user.id ?? "someone", boardId, url: network.url, getToken: () => token.value, retryMs: { first: 30, longest: 200 }, silenceMs,
   });
   open.add(() => (live.close(), network.close()));
   await expect.poll(() => live.state.getState().loaded || live.state.getState().ended).toBeTruthy();

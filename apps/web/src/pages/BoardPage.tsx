@@ -1,15 +1,17 @@
-import { Pencil, Share2, Trash2 } from "lucide-react";
+import { History, Pencil, Share2, Trash2 } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { CopyText } from "../canvas/BoardNotices.tsx";
 import { BoardCanvas } from "../canvas/BoardCanvas.tsx";
 import { readOldCopy } from "../canvas/oldCopy.ts";
+import { forgetReports, hasReports, storedText } from "../canvas/recovery.ts";
 import { boardKey, forgetBoard } from "../canvas/storage.ts";
 import type { Board } from "../components/BoardList.tsx";
 import { NameDialog } from "../components/NameDialog.tsx";
 import { ShareDialog } from "../components/ShareDialog.tsx";
 import { Button, ConfirmDialog, ErrorNote, Loading } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
-import { canEdit, roleLabel, type Role } from "../lib/roles.ts";
+import { canEdit, canSeeHistory, roleLabel, type Role } from "../lib/roles.ts";
 import { useSession } from "../lib/session.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
@@ -24,6 +26,7 @@ export function BoardPage() {
   const userId = useSession((s) => s.user?.id);
   const { lastData: loaded, error, reload } = useLoad<{ board: Board }>(path);
   const [dialog, setDialog] = useState<"rename" | "delete" | "share" | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const deletion = useSubmit();
 
   const shownRole = useRef<Role>(undefined);
@@ -37,9 +40,16 @@ export function BoardPage() {
   );
 
   if (error && !loaded) {
+    const replaced = userId && boardId ? storedText(userId, boardId) : "";
     return (
       <div className="mx-auto max-w-md space-y-4 px-6 py-10">
         <ErrorNote>{error}</ErrorNote>
+        {replaced && (
+          <div className="space-y-2 text-sm">
+            <p>A restore had replaced some text of yours on this board. It is still kept in this browser.</p>
+            <CopyText text={replaced} action="Copy the replaced text" />
+          </div>
+        )}
         <Link to="/" className="text-sm underline underline-offset-4">
           Back to dashboard
         </Link>
@@ -61,6 +71,11 @@ export function BoardPage() {
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
+          {canSeeHistory(board.role) && (
+            <Button variant="secondary" className={compact} aria-label="History" aria-pressed={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>
+              <History size={16} aria-hidden /> <span className="hidden sm:inline">History</span>
+            </Button>
+          )}
           {editable && (
             <Button variant="secondary" className={compact} aria-label="Rename" onClick={() => setDialog("rename")}>
               <Pencil size={16} aria-hidden /> <span className="hidden sm:inline">Rename</span>
@@ -90,7 +105,7 @@ export function BoardPage() {
       )}
 
       <div className="min-h-0 flex-1">
-        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} />
+        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} history={{ open: historyOpen, setOpen: setHistoryOpen }} />
       </div>
 
       {dialog === "share" && isOwner && (
@@ -114,11 +129,15 @@ export function BoardPage() {
       {dialog === "delete" && (
         <ConfirmDialog
           title={`Delete ${board.title}?`}
-          message={
-            readOldCopy(boardKey(userId, board.id))
-              ? "This permanently deletes the board for everyone. It also deletes the older copy of it in this browser. To keep that, cancel and download it first."
-              : "This permanently deletes the board for everyone."
-          }
+          message={[
+            "This permanently deletes the board for everyone.",
+            readOldCopy(boardKey(userId, board.id)) &&
+              "It also deletes the older copy of it in this browser. To keep that, cancel and download it first.",
+            hasReports(userId, board.id) &&
+              "It also deletes the changes of yours that a restore replaced. To keep their text, cancel and copy it first.",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           action="Delete board"
           busy={deletion.busy}
           error={deletion.error}
@@ -127,6 +146,7 @@ export function BoardPage() {
             void deletion.submit(async () => {
               await api(path, "DELETE");
               forgetBoard(userId, board.id);
+              forgetReports(userId, board.id);
               void navigate("/");
             })
           }
