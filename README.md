@@ -9,6 +9,7 @@ Built for the Accio India AI Open 2026, Round 2 (Full Stack Developer – Scale)
 ## Contents
 
 - [Project status](#project-status)
+- [Test instructions for evaluators](#test-instructions-for-evaluators)
 - [The problem](#the-problem)
 - [Features](#features)
 - [Known limitations](#known-limitations)
@@ -18,6 +19,8 @@ Built for the Accio India AI Open 2026, Round 2 (Full Stack Developer – Scale)
 - [Local setup](#local-setup)
 - [Environment variables](#environment-variables)
 - [Testing](#testing)
+- [AI usage log](#ai-usage-log)
+- [AI development contribution](#ai-development-contribution)
 - [Deployment](#deployment)
 - [Security and permissions](#security-and-permissions)
 - [Future improvements](#future-improvements)
@@ -32,6 +35,57 @@ As of 26 December 2026:
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
 The public `main` branch holds a much earlier version, without the canvas, collaboration or AI.
+
+## Test instructions for evaluators
+
+For the live demo at https://mirro-studio.onrender.com. There are no shared logins: you create your own accounts, which takes a few minutes. The server sleeps when nobody uses it, so the first page can take about a minute.
+
+One browser profile holds one sign-in at a time. Use a separate browser, profile or private window for each person.
+
+### 1. Create the accounts
+
+1. Open the live site and choose **Create an account**.
+2. Enter a name, an email and a password of at least 8 characters, then choose **Create account**. No confirmation email is sent, so a made-up address such as `editor1@example.com` works.
+3. Repeat this for each role you want to try: owner, editor, commenter and viewer. One more account can act as an outsider.
+
+### 2. Create a workspace and a board (owner)
+
+1. On the dashboard choose **New workspace**, enter a **Workspace name**, then **Create workspace**.
+2. Choose **New board**, enter a **Board title**, then **Create board**.
+
+### 3. Invite the others (owner)
+
+1. On the board choose **Share**.
+2. Under **Email to add**, enter the email of an account that already exists, pick Editor, Commenter or Viewer, and choose **Add**.
+3. Or pick a **Role for the link**, choose **Create link** and send the link. The other person opens it, registers or signs in, and chooses **Open board**.
+4. Invited people also find the board under **Recent boards** on their dashboard.
+
+### 4. Check the roles
+
+| Role | Change the board | Comment | Read comments | See versions | Save a version, rename | Share, delete the board |
+|---|---|---|---|---|---|---|
+| Owner | Yes | Yes | Yes | Yes | Yes | Yes |
+| Editor | Yes | Yes | Yes | Yes | Yes | No |
+| Commenter | No | Yes | Yes | Yes | No | No |
+| Viewer | No | No | Yes | No | No | No |
+| Not invited | "Board not found" | No | No | No | No | No |
+
+With two windows side by side, an editor's changes appear in the other window as they are made. If a commenter mentions the owner with `@`, the owner's bell shows it.
+
+These steps were run on the live site on 26 December 2026 with throwaway accounts, and all of them worked. One thing is slower than it should be: if you remove someone who has the board open, they lose access and receive no more changes straight away, but their page can keep showing the old board for 20 seconds or more.
+
+### Faster: all four roles in one step
+
+The [evaluation API](#evaluation-api) makes a new board with one user per role. These users have no password and sign in with a token that is valid for 7 days.
+
+Open the live site's sign-in page and run this in the browser's console (F12):
+
+```js
+const s = await (await fetch("/api/eval/session", { method: "POST" })).json();
+for (const role of ["owner", "editor", "commenter", "viewer"]) console.log(role + ":\n" + `localStorage.setItem("mirro.token", "${s[role + "_token"]}"); location.href = "/boards/${s.board_id}"`);
+```
+
+It prints one line of code per role. Run a line in the console of the sign-in page to open the board in that role. Use a different browser or profile for each role, because one browser profile holds one sign-in at a time. These boards are for testing only: anyone with a token can use it until it expires.
 
 ## The problem
 
@@ -48,7 +102,7 @@ Mirro keeps this in one place. People edit the same board at the same time, and 
 
 ## Features
 
-Everything in this section is implemented. All of it is deployed, except [version history](#version-history).
+Everything in this section is implemented. All of it, including [version history and restore](#version-history), is live on https://mirro-studio.onrender.com.
 
 ### Whiteboard
 
@@ -336,6 +390,52 @@ In the last full run (26 December 2026, locally on Windows) all 716 tests passed
 With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
 Browser checks in Microsoft Edge were run with separate scripts that are not part of this repository. There is no CI pipeline yet.
+
+## AI usage log
+
+This log covers the AI inside Mirro: what it does, how it is controlled, and what was really tested.
+
+### Model and features
+
+All three features use **Google Gemini**, model `gemini-3.5-flash-lite`, through the `@google/genai` SDK. One job is one request. There are no automatic retries and no second model.
+
+| Feature | Sent to Gemini | What comes back |
+|---|---|---|
+| Group sticky notes | The text of 2 to 100 selected notes | Groups with titles. Mirro builds the frames and places the notes |
+| Text to diagram | A description of at most 2,000 characters | Steps and connections, at most 30 shapes. Mirro computes the layout |
+| Board summary | The text on the board, up to the input limit | Summary, themes, decisions and action items |
+
+### People stay in control
+
+1. **Review:** an answer is checked and shown as a proposal. The board does not change.
+2. **Apply:** only when an editor or owner applies it does it reach the board, as one ordinary edit that everyone sees.
+3. **Undo:** `Ctrl+Z` takes it back in one step. Any editor can also use "Undo this AI change" later, even after a reload. Objects that someone has changed since are left alone.
+
+### Key, limits and privacy
+
+- **Key:** `GEMINI_API_KEY` is read only on the server. It is never sent to the browser, logged or committed.
+- **Limits:** 15 requests per person and hour, 300 by everyone in 24 hours, 10 per minute and process, 30,000 characters per request, 6,000 tokens per answer, and 60 seconds.
+- **Privacy:** the text used is sent to Google's free service, which may use it to improve its products. The AI panel says so before you ask. Requests ask Google not to store them. Do not use AI on confidential boards.
+
+### Tests with the real Gemini
+
+Six requests in total, made by hand on 25 December 2026, with made-up content on small test boards. None failed or was repeated.
+
+| Feature | Local run | Answer time | Tokens in / out | Live run on Render | Answer time |
+|---|---|---|---|---|---|
+| Group notes | 3 sensible groups from 12 notes; 1 unrelated note left out | 6.2 s | 302 / 66 | Worked | 2.8 s |
+| Text to diagram | 7 shapes and 7 arrows, correct process. One "No" label was drawn at the wrong arrow; **fixed afterwards** | 4.6 s | 259 / 459 | Worked | 3.2 s |
+| Board summary | The one decision and all 3 action items | 1.2 s | 338 / 210 | Worked, but **missed one action item** that had no owner | 1.4 s |
+
+In both runs, applying, editing and undoing the results worked. **Not tested with the real Gemini:** large or messy boards, other languages, many people asking at once, and how much answers vary.
+
+### Tests without Gemini
+
+All automated tests use **scripted answers** or a stand-in for Google on the same computer. They never call Gemini and say nothing about the quality of its answers. They check roles, limits, wrong or broken answers, errors, diagram layout, applying, undoing, and that the key does not appear in error messages. Five browser checks of the AI features in Microsoft Edge used scripted answers too.
+
+## AI development contribution
+
+The project was planned and directed by the developer, who made product and technical decisions, reviewed implementation and test results, tested the application, identified issues, and approved changes and deployments. Claude Code assisted with coding, debugging, testing and documentation.
 
 ## Deployment
 
