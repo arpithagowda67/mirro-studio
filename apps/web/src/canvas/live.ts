@@ -100,27 +100,31 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     const doc = new Y.Doc();
     const history = createHistory(doc);
     onObjectsChanged(doc, (ids) => {
+      // A new copy is shown once it is complete, and `arrive` reads it then.
+      if (discarded || !state.getState().loaded) return;
       const next: Record<string, CanvasObject> = { ...objects };
       for (const id of ids) {
         const object = readObject(doc, id);
         if (object) next[id] = object;
         else delete next[id];
       }
-      // A new copy is shown once it is complete.
-      if (!discarded && state.getState().loaded) show(next);
+      show(next);
     });
-    doc.on("update", (update: Uint8Array, origin: unknown, _doc: Y.Doc, change: Y.Transaction) => {
-      if (origin === "server") return;
-      batch.push(update);
-      for (const [type] of change.changedParentTypes) {
-        // The path of an object's fields and text starts with the object's ID.
-        const id = pathStart(type);
-        if (id) unsavedIds.add(id);
-      }
-      state.setState({ unsaved: true });
-      batchTimer ??= setTimeout(sendBatch, BATCH_MS);
-    });
+    doc.on("update", noteEdit);
     return { doc, history };
+  }
+
+  /** Puts this user's own edits in line to be sent. */
+  function noteEdit(update: Uint8Array, origin: unknown, _doc: Y.Doc, change: Y.Transaction) {
+    if (origin === "server") return;
+    batch.push(update);
+    for (const [type] of change.changedParentTypes) {
+      // The path of an object's fields and text starts with the object's ID.
+      const id = pathStart(type);
+      if (id) unsavedIds.add(id);
+    }
+    state.setState({ unsaved: true });
+    batchTimer ??= setTimeout(sendBatch, BATCH_MS);
   }
 
   /** The key under which a type sits in the root map that holds it. */
@@ -159,22 +163,56 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     socket = current;
     silenceTimer = setTimeout(lose, silenceMs);
     current.onopen = () => {
-      const join: JoinMessage = { type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true };
+      const join: JoinMessage = {
+        type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true,
+        unzips: typeof DecompressionStream === "function",
+      };
       current.send(JSON.stringify(join));
     };
+    /** The next binary message is compressed. */
+    let zipped = false;
+    /** What arrives while that is being unpacked. It has to wait its turn. */
+    let waiting: (string | ArrayBuffer)[] | null = null;
+    const take = (data: string | ArrayBuffer) => {
+      if (typeof data !== "string") return receive(new Uint8Array(data));
+      const message = JSON.parse(data) as ServerMessage;
+      if (message.type === "joined") zipped = message.zipped === true;
+      hear(message);
+    };
     current.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
-      if (typeof data === "string") return hear(JSON.parse(data) as ServerMessage);
-      const [mine, ids] = [objects, new Set(unsavedIds)];
-      Y.applyUpdate(doc, new Uint8Array(data), "server");
-      if (!state.getState().connected) arrive();
-      if (expected) compareRestored(expected, mine, ids);
-      // So that what others change meanwhile doesn't count as this user's.
-      else if (state.getState().unsaved) settled = withOthersEdits(settled, mine, objects);
-      if (!state.getState().unsaved) settled = objects;
+      if (waiting) return void waiting.push(data);
+      if (!zipped || typeof data === "string") return take(data);
+      zipped = false;
+      const late = (waiting = []) as (string | ArrayBuffer)[];
+      unzip(data).then(
+        (board) => {
+          waiting = null;
+          // Each of them may end the connection, and nothing that came through it counts after that.
+          for (const next of [board, ...late]) if (socket === current) take(next);
+        },
+        () => {
+          if (socket === current) lose();
+        },
+      );
     };
     current.onclose = ({ code }) => {
       if (socket === current) leave(code);
     };
+  }
+
+  function receive(update: Uint8Array) {
+    const [mine, ids] = [objects, new Set(unsavedIds)];
+    // While anything listens for updates, Yjs encodes this one again. For a whole board that takes long,
+    // and before the first one is shown there can't be any edits to listen for.
+    const first = !state.getState().loaded;
+    if (first) doc.off("update", noteEdit);
+    Y.applyUpdate(doc, update, "server");
+    if (first) doc.on("update", noteEdit);
+    if (!state.getState().connected) arrive();
+    if (expected) compareRestored(expected, mine, ids);
+    // So that what others change meanwhile doesn't count as this user's.
+    else if (state.getState().unsaved) settled = withOthersEdits(settled, mine, objects);
+    if (!state.getState().unsaved) settled = objects;
   }
 
   function hear(message: ServerMessage) {
@@ -372,6 +410,9 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
 }
 
 export type LiveBoard = ReturnType<typeof createLiveBoard>;
+
+const unzip = (data: ArrayBuffer): Promise<ArrayBuffer> =>
+  new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 
 const textOf = (objects: Objects, ids: Iterable<string>) =>
   [...ids].flatMap((id) => objects[id]?.text.trim() || []).join("\n\n");

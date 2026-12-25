@@ -1,4 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import * as Y from "yjs";
 import type { Logger } from "pino";
 import {
@@ -18,6 +20,8 @@ import { addVersion, KEEP, latestRestore, loadHistory, momentInSteps, momentOf, 
 export interface Connection extends LiveUser, Participant {
   /** Whether it can be told about a restore. Tabs opened before that existed can't. */
   readonly hearsRestores: boolean;
+  /** Whether it can take the board compressed when it joins. */
+  readonly unzips: boolean;
   send(message: ServerMessage | Uint8Array): void;
   close(code: CloseCode): void;
   isOpen(): boolean;
@@ -103,6 +107,9 @@ interface Member {
 const TRANSACTION = { maxWait: 5_000, timeout: 10_000 };
 /** How long a board stays loaded after an API request, so that the next one doesn't have to load it again. */
 const KEEP_MS = 30_000;
+/** In bytes: from which size a board is sent compressed to someone who joins. */
+const ZIP_FROM = 16 * 1024;
+const zip = promisify(gzip);
 /** How long an old tab has to be quiet before it is closed after a restore, and when to stop waiting for that. */
 const RETIRE_MS = { quiet: 700, longest: 3_000 };
 /** How long to wait before trying again after a snapshot or a version failed. */
@@ -174,16 +181,35 @@ export class Room {
       } catch {
         return connection.close(CLOSE.badMessage);
       }
+      // Edits by others wait for this task to end, so none can overtake it.
+      const zipped = connection.unzips && missing.length > ZIP_FROM;
+      if (zipped) missing = await zip(missing, { level: 1 });
       // It may have disconnected while this was loading, and then nobody would remove it again.
       if (!connection.isOpen()) return;
       const { role } = access!;
       this.#present.set(connection, { role, saved: 0 });
-      connection.send({ type: "joined", role, vector: toBase64(Y.encodeStateVector(doc)), restored: history.restored });
+      connection.send({ type: "joined", role, vector: toBase64(Y.encodeStateVector(doc)), restored: history.restored, ...(zipped && { zipped }) });
       // An old tab that had the board open before can't tell whether that was before the restore.
       if (history.restored && Y.decodeStateVector(vector).size > 0) this.#retire(connection);
       connection.send(missing);
       this.#presence.enter(connection);
     }, connection);
+  }
+
+  /**
+   * Loads the board ahead of someone who is about to join. It shows nothing to anyone: joining still
+   * checks their access, and takes in what was saved since. If it fails, joining tries again.
+   */
+  prepare(): void {
+    this.#keep();
+    if (this.#board || this.#tasks > 0) return;
+    void this.#run(async () => {
+      try {
+        await this.#current();
+      } catch (err) {
+        this.log.warn({ err, boardId: this.boardId }, "Could not load a board in advance");
+      }
+    });
   }
 
   /** Someone disconnected. Updates that already arrived from them are still saved. */

@@ -6,8 +6,8 @@ It describes the code on the branch `feat/realtime-collaboration` as of 25 Decem
 
 | Status | Parts |
 |---|---|
-| **Implemented and deployed** | Everything except the parts below: the live demo runs commit `57ba3a5` |
-| **Implemented and tested locally**, not deployed yet | Version history and restore: [section 9](#9-version-history-and-restore), the `versions` endpoints, the message `restored`, the last migration, and the tests for them |
+| **Implemented and deployed** | Everything except the parts below, including version history and restore: the live demo runs commit `8c2bbb1` |
+| **Implemented and tested locally**, not deployed yet | Faster [opening of a board](#opening-a-board): connecting early, loading in advance and compressing, with the tests for it |
 | **Planned or limited** | [Section 16](#16-limitations-and-future-improvements) |
 
 ## Contents
@@ -111,6 +111,7 @@ The app uses React with React Router. Pages cover sign-in, the dashboard, worksp
 | Module in `apps/web/src/canvas` | Responsibility |
 |---|---|
 | `live.ts` | One live board: Yjs document, WebSocket, reconnecting, unsaved and refused edits |
+| `openEarly.ts` | Starts connecting before the rest of the app (not deployed yet) |
 | `openBoards.ts` | Keeps a board connected after its page is left, until everything is saved |
 | `store.ts` | Zustand store: objects, selection, tool, viewport and the change in progress |
 | `connectCanvas.ts` | Connects the store to a live board |
@@ -131,6 +132,44 @@ The app uses React with React Router. Pages cover sign-in, the dashboard, worksp
 ### Editing
 
 A drag is shown locally while it lasts and written to the document once, when it ends. Typing is written as it happens. Edits made within 40 ms are sent together.
+
+### Opening a board
+
+> **Implemented and tested locally, not deployed yet.** In the live demo these steps still run one after another.
+
+In commit `8c2bbb1`, each step waits for the one before: page → profile → board details → live connection → loading the board → sending it uncompressed. On Render, setting up the live connection alone takes about half a second. The new version overlaps the steps:
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Server
+  par
+    B->>S: open the live connection
+  and
+    B->>S: GET /api/boards/:id
+    S->>S: check the token and role, then start loading the board
+  and
+    B->>S: GET /api/me
+  end
+  B->>S: join (token, unzips)
+  S->>S: check the token and role, take in newer edits
+  S-->>B: joined (zipped), then the board
+```
+
+- **Connecting early:** `openEarly.ts` runs before React. The user's ID is read from the token only to find the right data in this browser. The server still checks the token and the role for every request and every connection.
+- **Loading in advance:** after the role check, the details request makes the board's room load it. Joining checks access again and takes in edits saved since, so nobody sees an old state or a board they may not see. If loading in advance fails, joining loads the board as before.
+- **Compression:** only the first message with the board is compressed with gzip, from 16 KB, and only if the browser says it can unpack it. 2,000 short notes shrink from 584 to about 138 KB. Live edits are sent as before. Messages that arrive while the browser unpacks wait their turn, and a damaged one leads to a new connection.
+- **Less repeated work:** on the first delivery, the browser no longer encodes the board again for a listener that ignores it, and reads each object once instead of twice.
+
+**Local simulation, not measured on Render:** median time until the board is painted and usable, with the delays measured on the live site and the server limited to about half a CPU core, which came closest to the live numbers. Seven runs each, with sticky notes, in headless Edge on one computer.
+
+| Objects | First visit, before → after | Return visit, before → after |
+|---|---|---|
+| 1 | 1.98 → 1.27 s | 1.37 → 0.95 s |
+| 500 | 2.75 → 1.78 s | 2.04 → 1.39 s |
+| 2,000 | 3.90 → 2.62 s | 3.49 → 2.25 s |
+
+**2,000 objects are still above the target of 2 seconds.** About one second of what remains is the browser unpacking, laying out and painting them. The rest is mostly the network.
 
 ## 5. Backend API
 
@@ -315,7 +354,7 @@ Snapshots are internal and separate from the versions of the next section.
 
 ## 9. Version history and restore
 
-> **Implemented and tested locally, not deployed yet.** As of 25 December 2026, the live demo doesn't have it.
+> **Live** since 25 December 2026, with commit `8c2bbb1`.
 
 ### Versions
 
@@ -374,7 +413,7 @@ sequenceDiagram
 | **Tried once** | The server doesn't repeat a failed restore, which would block the board again |
 | **Bounded** | At most 3,000 different objects in the board and version together (`RESTORE_LIMIT`) |
 
-**Why 3,000?** Everyone's edits wait while a restore runs, and a browser reconnects if an edit isn't confirmed for 15 seconds. With the CPU limited to a tenth of a core, like Render Free, restores of 2,990 objects took 6.6 to 11.4 seconds in four runs on one computer with a local database. The real hosted speed has not been measured.
+**Why 3,000?** Everyone's edits wait while a restore runs, and a browser reconnects if an edit isn't confirmed for 15 seconds. With the CPU limited to a tenth of a core, like Render Free, restores of 2,990 objects took 6.6 to 11.4 seconds in four runs on one computer with a local database. On the live service, restores that changed every object took 1.2 to 1.5 seconds with 500 objects and 2.2 to 2.8 seconds with 2,000, measured twice each. Restores close to the limit were not measured there.
 
 ### Unsaved edits that meet a restore
 
@@ -556,10 +595,10 @@ Tests use Vitest. Server and web tests run against a real PostgreSQL and real We
 |---|---|---|
 | `packages/board` | Document, undo and delete rules, restore, plans | 94 |
 | `packages/ai` | Answer checks, layout, one request per job, errors | 30 |
-| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, shutdown | 385 |
-| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits | 160 |
+| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, shutdown | 392 |
+| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards | 167 |
 
-All 669 passed in the last full local run on 25 December 2026, with Node 24.24.0. The web tests need Node 24, see [README.md](README.md#testing).
+All 683 passed in the last full local run on 25 December 2026, with Node 24.24.0. In an earlier run that day, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
 
 Tests cover all three version limits: 40 automatic, 20 manual and 10 made before restores. The intervals are tested with shortened times.
 
@@ -581,7 +620,7 @@ flowchart LR
   S --> G["Google Gemini"]
 ```
 
-[`render.yaml`](render.yaml) describes the web service. As of 25 December 2026 it runs commit `57ba3a5`, without version history. Deploying that also applies its migration to the live database.
+[`render.yaml`](render.yaml) describes the web service. As of 25 December 2026 it runs commit `8c2bbb1`, and all five migrations are applied to the live database.
 
 | Aspect | Configuration |
 |---|---|
@@ -608,7 +647,8 @@ flowchart LR
 | Unsent edits are lost when a tab closes | Store them in the browser and apply them again |
 | A refused edit takes that tab's other unsaved edits with it | Keep edits as separate steps and leave out only the refused one |
 | Deleted content stays in the document, which never shrinks | Server-side removal after a waiting period |
-| Restores of at most 3,000 objects (not deployed yet) | More CPU, or a cheaper comparison |
+| Opening a board with 2,000 objects takes more than 2 seconds | Draw objects in a cheaper way when zoomed far out |
+| Restores of at most 3,000 objects | More CPU, or a cheaper comparison |
 | Very large single edits can exceed the 10-second transaction limit on a small server | Split them, or prepare them outside the transaction as restores do |
 | 40 automatic versions may cover only a short time if people come and go often | Thin out older versions instead of deleting the oldest |
 | An object whose creation was undone can return through a late edit, even after a restore | A stricter rule for restored boards |

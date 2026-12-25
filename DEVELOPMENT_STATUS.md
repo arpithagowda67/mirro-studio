@@ -79,7 +79,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `20261222010000_token_version` | Lets a password change end other sign-ins |
 | `20261223000000_board_sessions` | `BoardSession`: which user each editing session belongs to |
 | `20261225000000_ai_usage` | `AiUsage`: accepted AI requests, for the limits |
-| `20261226000000_version_history` | Columns for `BoardVersion`, which was empty until now. It only adds. Applied to the local test database, **not to the live one or the local development database yet** |
+| `20261226000000_version_history` | Columns for `BoardVersion`, which was empty until now. It only adds. Applied to the local test database and, on 25 Dec, to the live one. **Not to the local development database yet** |
 
 `npm run db:deploy` applies them to `DATABASE_URL`. The test database needs them too:
 
@@ -105,10 +105,10 @@ The tables for comments, mentions and notifications exist but are still unused.
 - [x] 2. Auth, workspaces, boards, roles, share links
 - [x] 3. Canvas
 - [x] 4. Realtime collaboration: live editing, cursors, selections and drags of others, roles enforced on the server, shared undo and delete rules, import of old browser copies
-- [ ] 5. Snapshots (done, see below), version history (done, not deployed yet), offline storage, permanent removal of deleted objects
+- [ ] 5. Snapshots (done, see below), version history (done, live since 25 Dec, `8c2bbb1`), offline storage, permanent removal of deleted objects
 - [ ] 6. Comments, mentions, notifications
 - [x] 7. AI facilitator: live since 25 Dec (`57ba3a5`)
-- [ ] 8. Wider tests, 2,000-object performance (the evaluation API is done, see below)
+- [ ] 8. Wider tests, 2,000-object performance (better, but opening is still above 2 s; the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
 
@@ -252,7 +252,52 @@ at once, and how much the answers vary from run to run are untested with the rea
 - One request per feature with the real Gemini: grouping 2.8 s, diagram 3.2 s, summary 1.4 s. Applying, editing and undoing worked.
   The summary **missed one of the action items**, one that had no owner ("Someone should test the reset email").
 
-## Verified on 25 Dec, version history (locally, not deployed yet)
+## Live on 25 Dec, version history
+
+`8c2bbb18e94a0a65cff9f94b1538bc47e30e1844` is live on Render, and `20261226000000_version_history` is applied on Neon.
+
+- Existing data: every earlier row of every table was unchanged after the deployment, and all 8 boards had identical objects.
+- Checked on the live site in headless Edge, on new test boards: saving, preview, restore with three people, going back, offline edits during a
+  restore, "Put back", "Copy text", undo and redo after a restore, all roles, deleting, a lost answer, phone size, and an automatic version when
+  the last person leaves. A tab that was open during the deployment went on working.
+- Not checked live: the message for boards above the 3,000-object limit, the 10-minute automatic versions, Firefox, Safari and real phones.
+
+| Measured on Render | 500 objects | 2,000 objects |
+|---|---|---|
+| List of versions (median) | 0.13 s | 0.16 s |
+| Preview | 0.13 to 0.15 s | 0.26 to 0.38 s |
+| Save a version | 1.3 s | 2.0 s |
+| Restore that changes every object: answer | 1.2 to 1.5 s | 2.2 to 2.8 s |
+| The same, until four people have it | 1.6 to 1.7 s | 3.0 to 3.8 s |
+| Open the board in a new browser | 2.2 to 3.3 s | 3.1 to 5.3 s (median 3.7 s, return visit 3.2 s) |
+
+Highest memory seen: 171 of 512 MB. No errors in the log.
+
+## Opening boards faster (25 Dec, tested locally, not deployed)
+
+**Cause:** profile, board details, live connection, loading and sending ran one after another. Now they overlap, and a large board is sent
+compressed (584 → 138 KB for 2,000 notes). How it works: ARCHITECTURE.md, "Opening a board".
+
+**Local simulation, not Render:** median of 7 runs until the board is painted and usable. Delays as measured on the live site, server limited to
+about half a core.
+
+| Objects | First visit, before → after | Return visit, before → after |
+|---|---|---|
+| 1 | 1.98 → 1.27 s | 1.37 → 0.95 s |
+| 500 | 2.75 → 1.78 s | 2.04 → 1.39 s |
+| 2,000 | 3.90 → **2.62 s** | 3.49 → **2.25 s** |
+
+**The target of 2 s with 2,000 objects is not reached.** About 1 s of the rest is the browser's drawing. The speed on Render is unknown until it
+is deployed.
+
+- Tests: server 392, web 167, shared document 94, AI 30, all passed. 14 of them are new (`opening.test.ts`). Type checks and build pass.
+- In headless Edge, on the final version: all 63 earlier checks, 7 new ones for opening a board, and one that the page doesn't move when the
+  user's name appears in the header. The last one was added because the header first grew by 6 pixels at that moment.
+- In an earlier full server run, two tests exceeded their 20 s limit ("keeps what it confirmed when the server process is killed", "repeated many
+  times, keeps two snapshots"). They passed in two later full runs, but took 17 to 19 s in one of them, against 3 to 6 s in a run of just
+  their two files. In a comparison the code of `8c2bbb1` also hit this limit once, in another test. So this comes from a busy computer, and it can happen again.
+
+## Verified on 25 Dec, version history (locally, before the deployment)
 
 On a temporary PostgreSQL. Neither the live database nor `.pgdata` was used.
 
@@ -272,8 +317,8 @@ On a temporary PostgreSQL. Neither the live database nor `.pgdata` was used.
 
 Measured before the fixes below, without a CPU limit. Half of the objects were changed and half deleted before each restore.
 
-**With a tenth of a CPU core, like Render Free,** after the fixes, simulated on this computer with a local database. The real Render and
-Neon are not measured, and will add some delay:
+**With a tenth of a CPU core, like Render Free,** after the fixes, simulated on this computer with a local database. The live numbers are
+above:
 
 | Objects | Restore | Slowest other request meanwhile | Highest memory (Render Free has 512 MB) |
 |---|---|---|---|

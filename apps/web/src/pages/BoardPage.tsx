@@ -1,9 +1,10 @@
 import { History, Pencil, Share2, Trash2 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { CopyText } from "../canvas/BoardNotices.tsx";
 import { BoardCanvas } from "../canvas/BoardCanvas.tsx";
 import { readOldCopy } from "../canvas/oldCopy.ts";
+import { getLiveBoard, holdLiveBoard, isBoardId } from "../canvas/openBoards.ts";
 import { forgetReports, hasReports, storedText } from "../canvas/recovery.ts";
 import { boardKey, forgetBoard } from "../canvas/storage.ts";
 import type { Board } from "../components/BoardList.tsx";
@@ -13,6 +14,7 @@ import { Button, ConfirmDialog, ErrorNote, Loading } from "../components/ui.tsx"
 import { api } from "../lib/api.ts";
 import { canEdit, canSeeHistory, roleLabel, type Role } from "../lib/roles.ts";
 import { useSession } from "../lib/session.ts";
+import { userIdOf } from "../lib/token.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
 
@@ -23,11 +25,17 @@ export function BoardPage() {
   const { boardId } = useParams();
   const path = `/boards/${boardId}`;
   const navigate = useNavigate();
-  const userId = useSession((s) => s.user?.id);
+  const userId = useSession((s) => s.token && userIdOf(s.token));
   const { lastData: loaded, error, reload } = useLoad<{ board: Board }>(path);
   const [dialog, setDialog] = useState<"rename" | "delete" | "share" | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const deletion = useSubmit();
+
+  // Connect while the details are still on their way. One after the other takes twice as long.
+  const failed = error !== undefined && !loaded;
+  useEffect(() => {
+    if (userId && isBoardId(boardId) && !failed) return holdLiveBoard(getLiveBoard(userId, boardId));
+  }, [userId, boardId, failed]);
 
   const shownRole = useRef<Role>(undefined);
   shownRole.current = loaded?.board.role;

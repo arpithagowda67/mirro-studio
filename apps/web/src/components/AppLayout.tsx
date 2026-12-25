@@ -5,7 +5,7 @@ import { hasUnsavedEdits } from "../canvas/openBoards.ts";
 import { useSession } from "../lib/session.ts";
 import { Avatar, Button, ErrorNote, Loading } from "./ui.tsx";
 
-/** Wraps every signed-in page; `full` gives the page the whole window below the header. The server still checks each request; this only decides what to show. */
+/** Wraps every signed-in page; `full` gives the page the whole window below the header, and doesn't wait for `user`. The server still checks each request; this only decides what to show. */
 export function AppLayout({ full = false }: { full?: boolean }) {
   const { token, user, loadError, loadUser, signOut } = useSession();
   const location = useLocation();
@@ -23,7 +23,7 @@ export function AppLayout({ full = false }: { full?: boolean }) {
       </div>
     );
   }
-  if (!user) return <Loading />;
+  if (!user && !full) return <Loading />;
 
   return (
     <div className={`flex flex-col ${full ? "h-dvh" : "min-h-screen"}`}>
@@ -31,11 +31,14 @@ export function AppLayout({ full = false }: { full?: boolean }) {
         <Link to="/" className="flex items-center gap-2 font-semibold">
           <PenTool size={20} aria-hidden /> Mirro Studio
         </Link>
-        <div className="flex items-center gap-2">
-          <Link to="/settings" className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-paper">
-            <Avatar name={user.name} color={user.color} />
-            <span className="hidden sm:inline">{user.name}</span>
-          </Link>
+        {/* As high as with the user in it, so that the page doesn't move when they appear. */}
+        <div className="flex min-h-10 items-center gap-2">
+          {user && (
+            <Link to="/settings" className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-paper">
+              <Avatar name={user.name} color={user.color} />
+              <span className="hidden sm:inline">{user.name}</span>
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => {

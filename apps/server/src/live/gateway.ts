@@ -30,6 +30,7 @@ const joinMessage = z.object({
   boardId: z.uuid(),
   vector: z.base64(),
   hearsRestores: z.boolean().optional(),
+  unzips: z.boolean().optional(),
 }) satisfies z.ZodType<JoinMessage>;
 
 const number = z.number().min(-1e9).max(1e9);
@@ -82,6 +83,8 @@ export type ImportBoard = (boardId: string, by: Requester, objects: CanvasObject
 
 /** Reads and edits boards for API requests, through the same rooms as live connections. */
 export interface BoardAccess {
+  /** Starts loading a board for someone who may see it and is about to join. Nobody waits for it. */
+  prepare(boardId: string): void;
   /** Fails like an edit if `by` may not see the board when it is their turn. */
   read<T>(boardId: string, by: Requester, show: (doc: Y.Doc) => T): Promise<T>;
   /** Resolves once the edit is saved. See `ApiEdit` for what `make` has to be like. */
@@ -114,7 +117,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   async function join(socket: WebSocket, message: string) {
     const parsed = joinMessage.safeParse(parseJson(message));
     if (!parsed.success) return socket.close(CLOSE.badMessage);
-    const { token, boardId, vector, hearsRestores = false } = parsed.data;
+    const { token, boardId, vector, hearsRestores = false, unzips = false } = parsed.data;
     // Edits have to wait for `joined`. Ignoring early ones would lose them without anyone noticing.
     const tooEarly = () => socket.close(CLOSE.badMessage);
     socket.on("message", tooEarly);
@@ -131,6 +134,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
       tokenVersion: user.tokenVersion,
       expiresAt: expiryOf(token),
       hearsRestores,
+      unzips,
       isOpen: () => socket.readyState === socket.OPEN,
       isBehind: () => socket.bufferedAmount > MAX_BEHIND,
       send(message) {
@@ -224,6 +228,9 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
     }
   }
   const boards: BoardAccess = {
+    prepare(boardId) {
+      if (!closing) roomOf(boardId).prepare();
+    },
     read: (boardId, by, show) => useRoom(boardId, (room) => room.read(by, show)),
     edit: (boardId, by, make) => useRoom(boardId, (room) => room.edit(by, make)),
     saveVersion: (boardId, by, id, name) => useRoom(boardId, (room) => room.saveVersion(by, id, name)),

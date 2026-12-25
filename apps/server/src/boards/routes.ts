@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma, PrismaClient, Role } from "@mirro/db";
 import { effectiveBoardRole, membershipsOf, requireBoardRole, requireWorkspaceRole } from "../access.ts";
 import { currentUser } from "../auth/middleware.ts";
-import type { AccessChanged } from "../live/gateway.ts";
+import type { AccessChanged, BoardAccess } from "../live/gateway.ts";
 import { idParam, text } from "../validation.ts";
 
 const titleBody = z.object({ title: text(120) });
@@ -23,7 +23,7 @@ const publicBoard = (board: BoardWithWorkspace, role: Role) => ({
   workspace: { id: board.workspaceId, name: board.workspace.name },
 });
 
-export function boardRoutes(db: PrismaClient, accessChanged: AccessChanged): Router {
+export function boardRoutes(db: PrismaClient, accessChanged: AccessChanged, boards: BoardAccess): Router {
   const router = Router();
 
   // Every board the user can open, most recently changed first.
@@ -63,6 +63,8 @@ export function boardRoutes(db: PrismaClient, accessChanged: AccessChanged): Rou
 
   router.get("/boards/:boardId", async (req, res) => {
     const { board, role } = await requireBoardRole(db, currentUser(req).id, idParam(req, "boardId"), "VIEWER");
+    // The browser asks for this while it opens its live connection, which takes longer.
+    boards.prepare(board.id);
     res.json({ board: publicBoard(board, role) });
   });
 

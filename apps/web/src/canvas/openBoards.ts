@@ -1,5 +1,6 @@
 import { baseUrl } from "../lib/api.ts";
 import { useSession } from "../lib/session.ts";
+import { userIdOf } from "../lib/token.ts";
 import { createLiveBoard, type LiveBoard } from "./live.ts";
 import { hasUnstoredReports } from "./recovery.ts";
 
@@ -13,6 +14,9 @@ interface OpenBoard {
   stopWaiting?: () => void;
 }
 const boards = new Map<string, OpenBoard>();
+
+/** Whether a part of the page's address can be a board. If not, there is nothing to connect to. */
+export const isBoardId = (text: string | undefined): text is string => text !== undefined && /^[0-9a-f-]{36}$/.test(text);
 
 const liveUrl = () => new URL(`${baseUrl}/api/live`, location.href).href.replace(/^http/, "ws");
 
@@ -30,8 +34,8 @@ export function getLiveBoard(userId: string, boardId: string): LiveBoard {
     url: liveUrl(),
     // Never join as someone else who has signed in since.
     getToken() {
-      const { user, token } = useSession.getState();
-      return user?.id === userId ? token : null;
+      const { token } = useSession.getState();
+      return token && userIdOf(token) === userId ? token : null;
     },
   });
   const entry: OpenBoard = { live, users: 0 };

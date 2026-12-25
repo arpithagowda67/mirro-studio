@@ -4,7 +4,8 @@
 //   2. The server answers `joined` with the role and what the server has, then sends what is missing.
 //   3. The browser sends what the server is missing, and after that every edit as it happens.
 //
-// Text messages are the JSON below. Every binary message, either way, is one Yjs update.
+// Text messages are the JSON below. Every binary message, either way, is one Yjs update. Only the first
+// one after a `joined` that says `zipped` is compressed with gzip.
 //
 // Once let in, the browser may also send `presence`: where the user points, what they have selected and
 // what they are dragging. The server passes it on in `people` and never saves it.
@@ -21,6 +22,8 @@ export interface JoinMessage {
   vector: string;
   /** This browser understands `restored`. One that was opened before that existed must not get it. */
   hearsRestores?: boolean;
+  /** This browser can take a large board compressed. */
+  unzips?: boolean;
 }
 
 /** The board was restored to an earlier version. */
@@ -72,8 +75,11 @@ export const PRESENCE_LIMITS = {
 } as const;
 
 export type ServerMessage =
-  /** `restored` is the latest restore, so that someone who was away finds out. */
-  | { type: "joined"; role: Role; vector: string; restored?: Restored | null }
+  /**
+   * `restored` is the latest restore, so that someone who was away finds out. With `zipped`, the next
+   * binary message is compressed.
+   */
+  | { type: "joined"; role: Role; vector: string; restored?: Restored | null; zipped?: boolean }
   /** Comes right before the update with the restored board. */
   | ({ type: "restored" } & Restored)
   /** Your role on the board has changed. */

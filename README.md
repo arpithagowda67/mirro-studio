@@ -28,8 +28,8 @@ As of 25 December 2026:
 
 | Status | What | Where |
 |---|---|---|
-| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API | Branch `feat/realtime-collaboration`, and the live demo, which runs commit `57ba3a5` |
-| **Implemented, not deployed yet** | Version history and restore, with its tests | Branch `feat/realtime-collaboration` only. Tested locally. **The live demo doesn't have it** |
+| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore | Branch `feat/realtime-collaboration`, and the live demo, which runs commit `8c2bbb1` |
+| **Implemented, not deployed yet** | Faster opening of boards, see [Opening a board](#opening-a-board) | Tested locally. **The live demo doesn't have it** |
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
 The public `main` branch holds a much earlier version, without the canvas, collaboration or AI.
@@ -74,7 +74,7 @@ Everything in this section is implemented. All of it is deployed, except [versio
 
 ### Version history
 
-> **Not deployed yet.** In this repository, but not in the live demo (see [Project status](#project-status)).
+> **Live** in the demo since 25 December 2026, and checked there with test boards.
 
 - Automatic versions: about every 10 minutes while a board changes, and when the last person leaves if the latest version is at least 2 minutes old
 - Named versions saved by hand
@@ -96,17 +96,29 @@ Every result is a proposal. Nothing on the board changes until someone applies i
 
 Optional endpoints for automated tests create a test board with one user per role, and read, create and change its objects. They are off unless `ENABLE_EVAL_API=true`. See [Evaluation API](ARCHITECTURE.md#12-evaluation-api).
 
+### Opening a board
+
+Time until a board with 2,000 objects is on screen. The two rows were measured in different ways, so they can't be compared with each other.
+
+| Where | First visit | Return visit |
+|---|---|---|
+| **Live demo**, commit `8c2bbb1`, measured on Render | about 3.7 s | about 3.2 s |
+| **Local simulation** of Render's network and CPU: that commit → the version that is not deployed yet | 3.9 → 2.6 s | 3.5 → 2.3 s |
+
+The newer version connects, loads the page's details and prepares the board at the same time instead of one after another, and sends large boards compressed. **It is still above 2 seconds.** Its speed on Render has not been measured. Details: [ARCHITECTURE.md](ARCHITECTURE.md#opening-a-board).
+
 ## Known limitations
 
 | Area | Limitation |
 |---|---|
-| Version restore (not deployed yet) | At most **3,000 objects**, counting the different objects of the board and the version together. Larger restores are refused before anything changes |
+| Version restore | At most **3,000 objects**, counting the different objects of the board and the version together. Larger restores are refused before anything changes |
 | Offline edits | They are kept in the open tab only. **Closing or reloading the tab before it reconnects loses them.** The browser warns first |
 | Commenters | Comments, mentions and notifications are **not built**. Besides seeing versions and asking for AI summaries, a commenter can do the same as a viewer |
 | Arrows | They are not attached to shapes. Moving a shape does not move its arrows |
 | Deleted objects | They are hidden, but their content stays in the shared document that board members receive. A board's stored data does not shrink |
 | Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
 | Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
+| Opening large boards | A board with 2,000 objects takes **longer than the 2 seconds we aim for**, both live and in the faster version that is not deployed yet. See [Opening a board](#opening-a-board) |
 | Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning was slow (about 7 frames per second in the last measurement) |
 | Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
 | Scale | One server process holds the live connections. Running several permanently is not supported |
@@ -308,15 +320,15 @@ The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No t
 | `npm run typecheck` | Types in all workspaces | no |
 | `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
 
-In the last full run (25 December 2026, locally on Windows) all 669 tests passed with Node 24.24.0: 385 server, 160 web, 94 board and 30 AI. On a slow or busy computer some server tests can exceed their 20-second limit. Run the workspaces one after another in that case.
+In the last full run (25 December 2026, locally on Windows) all 683 tests passed with Node 24.24.0: 392 server, 167 web, 94 board and 30 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in an earlier run that day, two did. Run the workspaces one after another, with little else open.
 
-With Node 22.22.0, the server, board and AI tests, the type checks and the build pass too. **Run the web tests with Node 24:** 28 of the 160 fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
+With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
 Browser checks in Microsoft Edge were run with separate scripts that are not part of this repository. There is no CI pipeline yet.
 
 ## Deployment
 
-The demo runs commit `57ba3a5`, without version history, on two free services in Singapore.
+The demo runs commit `8c2bbb1` on two free services in Singapore.
 
 | Service | Runs | Setup |
 |---|---|---|

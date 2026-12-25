@@ -56,7 +56,7 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   // Everything below needs a signed-in user.
   app.use("/api", requireAuth(tokens));
   app.use("/api", workspaceRoutes(db, accessChanged));
-  app.use("/api", boardRoutes(db, accessChanged));
+  app.use("/api", boardRoutes(db, accessChanged, boards));
   app.use("/api", sharingRoutes(db, accessChanged));
   app.use("/api", importRoutes(db, importBoard));
   app.use("/api", versionRoutes(db, boards));
