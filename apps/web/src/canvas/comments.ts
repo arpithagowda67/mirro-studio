@@ -10,6 +10,9 @@ export interface Comment {
   parentId: string | null;
   body: string;
   createdAt: string;
+  edited: boolean;
+  /** When the conversation was marked as resolved. Never set on a reply. */
+  resolvedAt: string | null;
   author: { id: string; name: string; color: string };
   mentions: { id: string; name: string }[];
 }
@@ -46,6 +49,10 @@ export const listComments = async (boardId: string, signal?: AbortSignal) =>
 /** The same `id` again does nothing, so a failed request can safely be repeated. */
 export const addComment = (boardId: string, id: string, comment: NewComment) =>
   api(`/boards/${boardId}/comments`, "POST", { id, ...comment });
+
+export const changeComment = (boardId: string, id: string, change: { body?: string; resolved?: boolean }) =>
+  api(`/boards/${boardId}/comments/${id}`, "PATCH", change);
+export const deleteComment = (boardId: string, id: string) => api(`/boards/${boardId}/comments/${id}`, "DELETE");
 
 export interface Thread {
   first: Comment;

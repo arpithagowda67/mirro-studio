@@ -37,6 +37,16 @@ const patch = (id: string, body: unknown, token = tokens.editor) => api.call("PA
 const tab = (role: RoleName) => connected(api, boardId, { token: tokens[role] });
 const userId = async (role: RoleName) => (await api.call("GET", "/me", tokens[role])).body.user.id as string;
 
+it("lets a web page on another address use these endpoints, and no others", async () => {
+  const Origin = "http://tests.example";
+  const allowed = async (path: string, init: RequestInit = {}) =>
+    (await fetch(`${api.url}/api${path}`, { ...init, headers: { Origin, ...init.headers } })).headers.get("access-control-allow-origin");
+  expect(await allowed("/eval/session", { method: "POST" })).toBe("*");
+  const ask = { method: "OPTIONS", headers: { "Access-Control-Request-Method": "PATCH", "Access-Control-Request-Headers": "authorization,content-type" } };
+  expect(await allowed(path("some-id"), ask)).toBe("*");
+  for (const other of ["/health", "/me", `/boards/${boardId}`, `/boards/${boardId}/comments`]) expect(await allowed(other)).toBeNull();
+});
+
 describe("the test session", () => {
   it("answers with exactly the five fields, and each token has its role", async () => {
     const { body } = await api.call("POST", "/eval/session");

@@ -80,7 +80,7 @@ One browser profile holds one sign-in at a time. Use a separate browser, profile
 
 With two windows side by side, an editor's changes appear in the other window as they are made. If a commenter mentions the owner with `@`, the owner's bell shows it.
 
-These steps were run on the live site on 26 December 2026 with throwaway accounts, and all of them worked. One thing is slower than it should be: if you remove someone who has the board open, they lose access and receive no more changes straight away, but their page can keep showing the old board for 20 seconds or more.
+These steps were run on the live site on 26 December 2026 with throwaway accounts, and all of them worked.
 
 ### 5. Check the features
 
@@ -88,13 +88,15 @@ Sign in as an editor or owner, open a board, and keep a second browser window op
 
 | Feature | Do this | You should see |
 |---|---|---|
+| Templates | **New board** → choose **Retro** or **User journey** → **Create board** | A board that is ready to fill in. An empty board offers the same templates |
 | Whiteboard | Press `N`, click the board and type. Try `T`, `R`, `O`, `A` and `F` | A sticky note, text, rectangle, circle, arrow and frame |
-| Move and style | Drag objects, resize one, choose a colour, drag a frame | The frame takes along what is inside it |
+| Move and style | Drag objects, resize one, choose a colour, drag a frame | The frame takes along what is inside it. An arrow follows a shape that its end touches |
 | Undo | `Ctrl+Z`, then `Ctrl+Shift+Z` | Only your own last change goes and comes back |
 | Live editing | Edit in both windows at once | Both changes stay. You see the other person's cursor and selection |
-| Lost connection | In F12 → Network choose "Offline", edit, then go online again. Don't close the tab | Your edits are sent, and the other window shows them |
+| Lost connection | In F12 → Network choose "Offline", edit, then go online again. Or close the tab, go online and open the board again | Your edits are sent, and the other window shows them |
 | Comments | Select a note, choose **Comments**, write `@` and pick a person | The comment appears in both windows, and that person's bell shows 1 |
-| Threads | In the other window choose **Reply** under that comment | The reply appears under it in both windows, and the first person's bell shows 1 |
+| Export | **Export** → PNG, SVG or PDF | A file with the whole board |
+| Threads | In the other window choose **Reply** under that comment | The reply appears under it in both windows, and the first person's bell shows 1. **Resolve** puts the thread away, and **Reopen** brings it back |
 | Version history | **History** → **Save the current board**. Change something, click the saved version, **Restore this version** | First a preview, then the old board for everyone |
 | Group notes | Select 3 or more notes, **AI** → **Group selected notes** | Proposed groups. The board changes only after **Apply to board** |
 | Diagram | **AI** → describe a process → **Draw diagram** | A preview, then shapes and arrows after **Add to board** |
@@ -140,6 +142,9 @@ Everything in this section is implemented. All of it, including [version history
 - A pannable, zoomable canvas (10% to 400%) with no fixed edges
 - Sticky notes, text, rectangles, ellipses, arrows (connectors) and titled frames
 - Moving a frame takes along everything completely inside it
+- An arrow whose end touches a shape follows it when the shape is moved or resized
+- Templates for a retrospective and a user journey, for a new or an empty board
+- Export of the whole board as PNG, SVG or PDF, made in the browser. Everyone who can open the board can export it
 - Multi-select, resize, duplicate, seven colours and keyboard shortcuts
 
 ### Real-time collaboration
@@ -148,7 +153,7 @@ Everything in this section is implemented. All of it, including [version history
 - Other people's cursors, selections and drags, shown live
 - Changes to different fields of one object combine: one person can move a note while another recolours it
 - Undo and redo of your own edits, without taking away other people's work
-- Editing goes on during a lost connection while the tab stays open. Unsaved edits are sent after reconnecting
+- Editing goes on during a lost connection. Unsaved edits are kept in the browser and sent after reconnecting, even if the tab was closed in between and the board is opened again on that browser
 
 ### Workspaces and sharing
 
@@ -162,6 +167,7 @@ Everything in this section is implemented. All of it, including [version history
 > **Live** in the demo since 26 December 2026, and checked there with new test accounts and boards.
 
 - Comments on the selected object, or on the whole board if nothing is selected. Everyone with the board open sees them at once
+- Authors can edit their comments. Threads can be resolved and reopened. Authors can delete their own comments unless others have replied, and the board's owner can delete any
 - Replies in threads. Everyone who has written in a thread is told about a new reply
 - `@` mentions of people who can open the board, with a list to choose from
 - A bell on every page shows who mentioned you or replied to you, with the number of unread notifications. Clicking one opens the board at that comment and marks it as read
@@ -222,16 +228,17 @@ The page now connects, loads its details and prepares the board at the same time
 | Area | Limitation |
 |---|---|
 | Version restore | At most **3,000 objects**, counting the different objects of the board and the version together. Larger restores are refused before anything changes |
-| Offline edits | They are kept in the open tab only. **Closing or reloading the tab before it reconnects loses them.** The browser warns first |
-| Comments | They can't be edited, deleted or marked as resolved. The latest 500 of a board are shown. There are no marks on the canvas, and no emails |
+| Offline edits | An open board stays usable without a connection, but a closed one can't be opened until the connection is back. Edits left by a closed tab are sent when the board is opened again **in the same browser**. If the browser's storage is full or blocked, the page says so and the tab has to stay open |
+| Comments | Editing one notifies nobody again. The latest 500 of a board are shown. There are no marks on the canvas, and no emails |
 | Notifications | For mentions and replies. They arrive at once on the board they are about, elsewhere within about 30 seconds while the tab is visible. The latest 50 are shown |
-| Arrows | They are not attached to shapes. Moving a shape does not move its arrows |
+| Arrows | They follow a shape while an end is within 16 pixels of it. They are straight and don't find a way around shapes. Changes through the evaluation API don't move them |
+| Export | PNG and PDF hold a picture of at most 8,000 pixels a side, so small text on very large boards gets hard to read. SVG stays sharp, but uses the fonts of the computer that shows it |
 | Deleted objects | They are hidden, but their content stays in the shared document that board members receive. A board's stored data does not shrink |
 | Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
 | Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
 | Opening large boards | A board with 2,000 objects usually opens in less than the 2 seconds we aim for, but **this is not guaranteed**: single first visits took 2 to 3 s, and up to 8.5 s right after heavy use of the server. See [Opening a board](#opening-a-board) |
 | Voice notes | Only where the browser recognises speech on the device (Chrome on a computer). Tried with a real microphone in Chrome, where it worked, but the accuracy was not measured. Phones: the panel fits, but recognition is not expected to work |
-| Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning ran at about 60 frames per second in Chrome on that computer. Slower computers and larger boards were not measured |
+| Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning ran at 45 to 60 frames per second in Chrome on that computer. Slower computers and larger boards were not measured |
 | Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
 | Scale | One server process holds the live connections. Running several permanently is not supported |
 | AI | Free quota, usage limits, and answers that can be incomplete or wrong. One live summary missed an action item |
@@ -279,6 +286,18 @@ Comments on the selected note. The owner was mentioned with `@` and sees it unde
 ![Preview of an older version beside the list of saved versions](docs/screenshots/05-version-history.png)
 
 Preview of an earlier version. The current board stays unchanged until someone chooses "Restore this version".
+
+### Templates
+
+![New board dialog with a blank board, a retro and a user journey to choose from](docs/screenshots/08-templates.png)
+
+A new board can start blank, as a retrospective or as a user journey.
+
+### Export
+
+![Export dialog with a preview of the board and buttons for PNG, SVG and PDF](docs/screenshots/09-export.png)
+
+The whole board as PNG, SVG or PDF.
 
 ## Technology stack
 
@@ -460,11 +479,11 @@ The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No t
 | `npm run typecheck` | Types in all workspaces | no |
 | `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
 
-In the last full run (26 December 2026, locally on Windows) all 759 tests passed with Node 24.24.0: 430 server, 195 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
+In the last full run (26 December 2026, locally on Windows) all 785 tests passed with Node 24.24.0: 435 server, 216 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
 
 With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
-Browser checks in Microsoft Edge were run with separate scripts that are not part of this repository. There is no CI pipeline yet.
+Browser checks in Microsoft Edge were run with separate scripts that are not part of this repository. On GitHub, [a workflow](.github/workflows/ci.yml) runs the type checks, the build and all test suites after every push.
 
 ## AI usage log
 
@@ -568,12 +587,10 @@ The website hides what a role cannot do, but **the server decides**, for every r
 
 None of this is built yet:
 
-- Resolving, editing and deleting comments
-- Storing unsent edits, so that they survive closing the tab
 - Dropping only the refused edit instead of all unsaved ones
 - Permanent removal of deleted objects
-- Arrows that stay attached to shapes
+- Arrows that find their way around shapes
 - Faster drawing of boards with far more than 2,000 objects
 - Permanent use of several servers, with a message channel between them
-- Board templates, export as an image, and recent activity
-- Tests in Firefox, Safari and on phones, and a CI pipeline
+- More templates, and recent activity on the dashboard
+- Tests in Firefox, Safari and on phones

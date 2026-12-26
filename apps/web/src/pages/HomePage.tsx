@@ -2,7 +2,7 @@ import { Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { BoardList, gridClass, type Board } from "../components/BoardList.tsx";
-import { NameDialog } from "../components/NameDialog.tsx";
+import { NewBoardDialog } from "../components/NewBoardDialog.tsx";
 import { Button } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { canEdit } from "../lib/roles.ts";
@@ -47,20 +47,16 @@ export function HomePage() {
         </ul>
       </section>
       {creating && (
-        <NameDialog
-          title="New board"
-          label="Board title"
-          action="Create board"
-          maxLength={120}
+        <NewBoardDialog
           onClose={() => setCreating(false)}
-          onSave={async (title) => {
+          onSave={async (title, template) => {
             let id = target?.id;
             if (!id) {
               id = (await api<{ workspace: Workspace }>("/workspaces", "POST", { name: "My workspace" })).workspace.id;
               await load(); // So that trying again doesn't make another one.
             }
             const { board } = await api<{ board: Board }>(`/workspaces/${id}/boards`, "POST", { title });
-            void navigate(`/boards/${board.id}`);
+            void navigate(`/boards/${board.id}`, { state: { template } });
           }}
         />
       )}

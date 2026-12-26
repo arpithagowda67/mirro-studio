@@ -39,6 +39,9 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   // Decides which address the rate limits see. Always a number: `true` would believe any visitor.
   app.set("trust proxy", config.TRUST_PROXY);
   app.use(helmet());
+  // The contest's tests may run in a web page of their own. These endpoints take tokens and no cookies, so
+  // other pages can do nothing with them that any program couldn't.
+  if (config.ENABLE_EVAL_API) app.use(["/api/eval/session", /^\/api\/boards\/[^/]+\/objects(?=\/|$)/], cors());
   app.use(cors({ origin: config.WEB_ORIGIN }));
   if (config.WEB_DIR) app.use(website(config.WEB_DIR));
   const readJson = express.json({ limit: "1mb" });

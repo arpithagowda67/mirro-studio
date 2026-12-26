@@ -120,7 +120,7 @@ export function openTab(boardId: string, token: string, hearsRestores = true, he
           else if (message.type === "people" && ++tab.peopleMessages) tab.people = updatePeople(tab.people, message);
           else if (message.type === "comments") tab.commentMessages++;
           else if (message.type === "restored") tab.restores.push(message);
-          else if (message.type !== "people") tab.role = message.role;
+          else if (message.type !== "people" && message.type !== "closing") tab.role = message.role;
           if (message.type !== "joined") return;
           tab.joinedRestored = message.restored;
           const missing = Y.encodeStateAsUpdate(doc, fromBase64(message.vector));

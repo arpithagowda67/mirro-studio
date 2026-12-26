@@ -6,6 +6,7 @@ import {
 } from "@mirro/board";
 import { canEdit } from "../lib/roles.ts";
 import { updatePeople } from "./presence.ts";
+import { openUnsent, type Unsent } from "./unsent.ts";
 import { findLost, openRecovery, withOthersEdits } from "./recovery.ts";
 import type { SharedBoard } from "./store.ts";
 import type { CanvasObject, Objects } from "./types.ts";
@@ -36,6 +37,8 @@ export interface LiveState {
   editable: boolean;
   /** Some edits are not confirmed by the server yet. */
   unsaved: boolean;
+  /** They are stored in this browser too, so closing the tab doesn't lose them. */
+  kept: boolean;
   refusal: Refusal | null;
   /** The board was restored to an earlier version while this was open. */
   restored: Restored | null;
@@ -60,16 +63,24 @@ export interface LiveBoardOptions {
  * from there, so losing the connection only delays them. Whatever the server hasn't confirmed is
  * sent again after reconnecting; sending something twice does no harm.
  *
- * The document is kept in memory only. Closing the tab while `unsaved` is true loses those edits.
+ * The document is kept in memory only, but unconfirmed edits are also stored in the browser. If the tab
+ * is closed, the next one that opens the board on this computer sends them (see unsent.ts).
  */
 export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETRY_MS, silenceMs = SILENCE_MS }: LiveBoardOptions) {
   const state = createStore<LiveState>(() => ({
-    loaded: false, connected: false, role: null, editable: false, unsaved: false, refusal: null, restored: null, commentNews: 0, ended: null,
+    loaded: false, connected: false, role: null, editable: false, unsaved: false, kept: false, refusal: null, restored: null, commentNews: 0, ended: null,
   }));
   /** The others on the board. Nobody while disconnected, because then nothing is known about them. */
   const people = createStore<readonly Person[]>(() => []);
   /** What restores have replaced before it was saved. */
   const recovery = openRecovery(userId, boardId);
+  /** Unconfirmed edits, for the next tab if this one is closed. */
+  const unsent = openUnsent(userId, boardId, () => ({
+    restore: knownRestore ?? null,
+    before: pick(settled, unsavedIds),
+    mine: pick(objects, unsavedIds),
+    ids: [...unsavedIds],
+  }), (kept) => state.setState({ kept }));
   const listeners = new Set<(objects: Objects) => void>();
   let objects: Objects = {};
   let { doc, history } = openDocument();
@@ -82,6 +93,8 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
   let knownRestore: string | null | undefined;
   /** Set between hearing of a restore and seeing it. */
   let expected: Restored | null = null;
+  /** The latest restore of the board, as the server told when joining. */
+  let latestRestore: Restored | null = null;
 
   let socket: WebSocket | null = null;
   /** The server has let this connection in, so edits can be sent. */
@@ -120,6 +133,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
   function noteEdit(update: Uint8Array, origin: unknown, _doc: Y.Doc, change: Y.Transaction) {
     if (origin === "server") return;
     batch.push(update);
+    unsent.add(update);
     for (const [type] of change.changedParentTypes) {
       // The path of an object's fields and text starts with the object's ID.
       const id = pathStart(type);
@@ -166,7 +180,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     silenceTimer = setTimeout(lose, silenceMs);
     current.onopen = () => {
       const join: JoinMessage = {
-        type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true, hearsComments: true,
+        type: "join", token, boardId, vector: toBase64(Y.encodeStateVector(doc)), hearsRestores: true, hearsComments: true, hearsClosing: true,
         unzips: typeof DecompressionStream === "function",
       };
       current.send(JSON.stringify(join));
@@ -230,8 +244,10 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     }
     if (message.type === "restored") return hearRestore(message);
     if (message.type === "comments") return state.setState((s) => ({ commentNews: s.commentNews + 1 }));
+    if (message.type === "closing") return leave(message.code);
     const { role } = message;
     if (message.type === "role") return setRole(role);
+    latestRestore = message.restored ?? null;
     if (message.restored !== undefined) hearRestore(message.restored);
     // Joined. What we are missing comes next; send what the server is missing.
     joined = true;
@@ -277,15 +293,45 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     const now = readObjects(doc);
     const { role } = state.getState();
     if (previous) state.setState({ refusal: describe(previous, now) });
+    const isFirst = !state.getState().loaded;
     state.setState({ loaded: true, connected: true, editable: canEdit(role!) });
     if (!state.getState().unsaved) rejections = 0;
     show(now);
+    if (isFirst) {
+      settled = now;
+      for (const left of unsent.fromOtherTabs()) sendLeftover(left, canEdit(role!));
+    }
+  }
+
+  /**
+   * Edits that another tab couldn't send before it was closed. They may already be on the server, or still
+   * be sent by that tab too. Applying them twice changes nothing.
+   */
+  function sendLeftover(left: Unsent, mayEdit: boolean) {
+    if (!mayEdit) {
+      const refusal = describe({ reason: "readOnly", objects: left.mine, ids: new Set(left.ids) }, objects);
+      if (refusal.count > 0) state.setState({ refusal });
+      return left.forget();
+    }
+    const restored = latestRestore && latestRestore.id !== left.restore ? latestRestore : null;
+    try {
+      Y.applyUpdate(doc, left.update, "left over");
+    } catch {
+      return left.forget(); // Damaged, so nothing can be done with it.
+    }
+    if (restored) {
+      const lost = findLost(left.ids, left.before, left.mine, objects);
+      if (lost.length > 0) recovery.add(restored, lost);
+    }
+    // They are stored as this tab's own now.
+    if (unsent.store()) left.forget();
   }
 
   function allSaved() {
     rejections = 0;
     unsavedIds = new Set();
     settled = objects;
+    unsent.clear();
     state.setState({ unsaved: false });
   }
 
@@ -339,6 +385,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     discarded ??= { reason, objects, ids: unsavedIds };
     expected = null;
     unsavedIds = new Set();
+    unsent.clear();
     history.destroy();
     doc.destroy();
     ({ doc, history } = openDocument());
@@ -362,6 +409,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     window.addEventListener("online", online);
     window.addEventListener("offline", lose);
     window.addEventListener("pagehide", sendBatch);
+    window.addEventListener("pagehide", unsent.store);
   }
   connect();
 
@@ -400,6 +448,7 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
     close() {
       sendBatch();
       closed = true;
+      unsent.close();
       disconnect();
       clearTimeout(retryTimer);
       recovery.close();
@@ -407,12 +456,16 @@ export function createLiveBoard({ userId, boardId, url, getToken, retryMs = RETR
         window.removeEventListener("online", online);
         window.removeEventListener("offline", lose);
         window.removeEventListener("pagehide", sendBatch);
+        window.removeEventListener("pagehide", unsent.store);
       }
     },
   };
 }
 
 export type LiveBoard = ReturnType<typeof createLiveBoard>;
+
+const pick = (objects: Objects, ids: Set<string>): Objects =>
+  Object.fromEntries([...ids].flatMap((id) => (objects[id] ? [[id, objects[id]]] : [])));
 
 const unzip = (data: ArrayBuffer): Promise<ArrayBuffer> =>
   new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();

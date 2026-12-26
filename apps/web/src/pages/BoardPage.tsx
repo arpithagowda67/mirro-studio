@@ -1,4 +1,4 @@
-import { ArrowLeft, History, MessageSquare, Pencil, Share2, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, History, MessageSquare, Pencil, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { CopyText } from "../canvas/BoardNotices.tsx";
@@ -6,8 +6,12 @@ import { BoardCanvas, type Panels } from "../canvas/BoardCanvas.tsx";
 import { readOldCopy } from "../canvas/oldCopy.ts";
 import { getLiveBoard, holdLiveBoard, isBoardId } from "../canvas/openBoards.ts";
 import { forgetReports, hasReports, storedText } from "../canvas/recovery.ts";
+import { forgetUnsent } from "../canvas/unsent.ts";
 import { boardKey, forgetBoard } from "../canvas/storage.ts";
+import { isTemplate, type TemplateId } from "../canvas/templates.ts";
+import type { Objects } from "../canvas/types.ts";
 import type { Board } from "../components/BoardList.tsx";
+import { ExportDialog } from "../components/ExportDialog.tsx";
 import { NameDialog } from "../components/NameDialog.tsx";
 import { ShareDialog } from "../components/ShareDialog.tsx";
 import { Button, ConfirmDialog, ErrorNote, Loading } from "../components/ui.tsx";
@@ -19,7 +23,7 @@ import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
 
 /** Icon-only buttons on phones. */
-const compact = "max-sm:px-2.5";
+const compact = "max-sm:px-2";
 /** What the server says about a board that doesn't exist and about one that this person can't open. */
 const NOT_FOUND = "Board not found";
 
@@ -53,6 +57,18 @@ export function BoardPage() {
     setGoTo(comment);
   }, [asked, visit]);
   const onArrived = useCallback(() => setGoTo(null), []);
+
+  // A new board may start with a template. Reloading the page must not ask for it again.
+  const [template, setTemplate] = useState<TemplateId | null>(null);
+  useEffect(() => {
+    const wanted = (asked as { template?: unknown } | null)?.template;
+    if (!isTemplate(wanted)) return;
+    setTemplate(wanted);
+    void navigate(".", { replace: true, state: null });
+  }, [asked, navigate]);
+  const onFilled = useCallback(() => setTemplate(null), []);
+  /** The board as it was when the export was opened. */
+  const [exported, setExported] = useState<Objects | null>(null);
 
   // Connect while the details are still on their way. One after the other takes twice as long.
   const failed = error !== undefined && !loaded;
@@ -123,13 +139,26 @@ export function BoardPage() {
             <ArrowLeft size={18} aria-hidden /> <span className="hidden md:inline">Dashboard</span>
           </Link>
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold tracking-tight">{board.title}</h1>
+            <div className="flex items-center gap-1">
+              <h1 className="truncate text-lg font-semibold tracking-tight">{board.title}</h1>
+              {editable && (
+                <button
+                  type="button"
+                  aria-label="Rename"
+                  title="Rename"
+                  onClick={() => setDialog("rename")}
+                  className="shrink-0 rounded-md p-1.5 text-muted hover:bg-paper hover:text-navy focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  <Pencil size={15} aria-hidden />
+                </button>
+              )}
+            </div>
             <p className="truncate text-xs text-muted">
               {board.workspace.name} · Your role: {roleLabel[board.role]}
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex shrink-0 gap-1 sm:gap-2">
           <Button variant="secondary" className={compact} aria-label="Comments" aria-pressed={panel === "comments"} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
             <MessageSquare size={16} aria-hidden /> <span className="hidden sm:inline">Comments</span>
           </Button>
@@ -138,11 +167,9 @@ export function BoardPage() {
               <History size={16} aria-hidden /> <span className="hidden sm:inline">History</span>
             </Button>
           )}
-          {editable && (
-            <Button variant="secondary" className={compact} aria-label="Rename" onClick={() => setDialog("rename")}>
-              <Pencil size={16} aria-hidden /> <span className="hidden sm:inline">Rename</span>
-            </Button>
-          )}
+          <Button variant="secondary" className={compact} aria-label="Export" title="Save as PNG, SVG or PDF" onClick={() => setExported(getLiveBoard(userId, board.id).shared.objects())}>
+            <Download size={16} aria-hidden /> <span className="hidden sm:inline">Export</span>
+          </Button>
           {isOwner && (
             <Button variant="danger" className={compact} aria-label="Delete" onClick={() => setDialog("delete")}>
               <Trash2 size={16} aria-hidden /> <span className="hidden sm:inline">Delete</span>
@@ -167,9 +194,10 @@ export function BoardPage() {
       )}
 
       <div className="min-h-0 flex-1">
-        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} panels={{ open: panel, setOpen: setPanel, goTo, onArrived }} />
+        <BoardCanvas key={`${userId}:${board.id}`} boardId={board.id} userId={userId} onRole={onRole} panels={{ open: panel, setOpen: setPanel, goTo, onArrived }} template={template} onFilled={onFilled} />
       </div>
 
+      {exported && <ExportDialog title={board.title} objects={exported} onClose={() => setExported(null)} />}
       {dialog === "share" && isOwner && (
         <ShareDialog boardId={board.id} onClose={() => setDialog(null)} onChanged={reload} />
       )}
@@ -209,6 +237,7 @@ export function BoardPage() {
               await api(path, "DELETE");
               forgetBoard(userId, board.id);
               forgetReports(userId, board.id);
+              forgetUnsent(userId, board.id);
               void navigate("/");
             })
           }

@@ -119,7 +119,7 @@ The tables for comments, mentions and notifications have existed since the first
 | Works now | Planned (rest of phase 5) |
 |---|---|
 | Every edit is saved in PostgreSQL before it counts as saved. Snapshots keep the saved edits from piling up | |
-| Editing goes on during a lost connection while the tab stays open | Unsent edits that survive closing the tab |
+| Editing goes on during a lost connection. Unsent edits survive closing the tab | Opening a board without a connection |
 | Deleted objects disappear for everyone and stay away | Removing their content from the database for good |
 | Undo and redo of your own edits until you reload | |
 | Version history: seeing and restoring earlier states of a board | |
@@ -361,23 +361,31 @@ Local checks before the deployment:
 - **Live:** six browsers (one offline for a while) and 40 API requests wrote at once, and all 70 objects arrived once in every browser. Offline edits
   during a restore and restoring a version worked too.
 - **Added:** replies in threads, with notifications. No migration.
-- **Fixed:** the AI button was hidden while the comments were open. Shadows of notes made panning slow when zoomed out: 18 → 60 frames per
+- **Fixed:** the AI button was hidden while the comments were open. Shadows of notes made panning slow when zoomed out: 18 → 45 to 60 frames per
   second with 2,000 visible objects in Chrome.
 - All 759 automated tests passed (server 430, web 195, shared document 94, AI 40), and 139 browser checks.
+
+## Remaining features, built on 26 Dec (locally, no migration)
+
+- **Templates** (`templates.ts`) for a retrospective and a user journey, and **export** as PNG, SVG and PDF (`exportBoard.ts`), without new packages.
+- **Arrows** follow the shapes they touch (`arrows.ts`). Nothing is stored about it, so arrows from the AI and the API do so too.
+- **Edits of a closed tab** (`unsent.ts`): each tab stores what isn't confirmed under a key of its own in `localStorage`. The next tab of the same
+  user on that board sends it. Yjs makes sending twice harmless. If a restore came in between, or the person may no longer edit, they are told what is affected.
+- **Comments** can be edited, deleted and resolved.
+- **A removed member's page ends at once:** the server now says `closing` before it closes the connection, because the host's proxy can hold back the end.
+- The contest's endpoints can be called from web pages on other addresses. All others still can't.
+- `effect` and `mysql2`, which only Prisma's command-line tools use, are raised to versions without known problems. `npm audit --omit=dev` finds nothing.
+- A GitHub workflow runs all checks after a push. It hasn't run yet.
+- **Found by the browser check and fixed:** the website's security policy blocked the picture that the export is made from.
+- All 785 automated tests (server 435, web 216, shared document 94, AI 40) and 148 browser checks passed.
 
 ### Gap register
 
 | Priority | Gap | Decision |
 |---|---|---|
-| P2 | Edits made offline are lost if the tab closes before it reconnects | Documented. Storing them needs care with refused edits |
 | P2 | A board with 2,000 objects opens in about 2 s, not always less. Live on 26 Dec: median 1.88 s, but 2.45 s right after heavy use, with two visits above 7 s. The code's own steps take as long as on 25 Dec; the free server's 0.1 CPU is the limit | Documented with the numbers |
 | P2 | One live process; Redis bonus not built | Not planned on the free plan |
-| P3 | `npm audit` reports 4 findings, in Prisma's command-line tools (`effect`, `mysql2`). The app doesn't use MySQL | Wait for a Prisma 7 update; the offered fix is a breaking change |
-| P3 | No export, no templates | Optional in the brief |
-| P3 | Arrows are not attached to shapes; comments can't be resolved, edited or deleted | Documented |
-| P3 | A removed member's page closes late, although access ends at once | Documented |
-| P3 | Web pages on other addresses can't call the evaluation API (no CORS). Programs can | Not asked for in the brief |
-| P3 | No CI pipeline; Firefox, Safari and real phones untested | Documented |
+| P3 | Firefox, Safari and real phones untested | Documented |
 
 ## Voice notes (`apps/web/src/canvas/voice.ts`, `VoicePanel.tsx`): live since 26 Dec
 
@@ -519,7 +527,8 @@ automatic version during a deployment.
   same name, only one chosen from the list is.
 - **On phones** the panel covers the lower part of the board. To select something under it, drag the board up first.
 - **Threads** have one level. Everyone who has written in one is told about a reply.
-- Left out on purpose: resolving, editing, deleting, marks on the canvas, email. There is no rate limit for comments.
+- **Changing:** the author edits; any commenter resolves and reopens; authors delete unless others have replied, the owner always. A reply reopens a thread.
+- Left out on purpose: marks on the canvas, email. There is no rate limit for comments.
 - During a deployment two servers overlap for a moment. People on the one don't hear at once of comments made on the other, but see them when
   they reconnect or open the panel again.
 
@@ -775,7 +784,7 @@ Built on 25 Dec. The automated tests use scripted answers; each feature was also
   Google may still use text sent to the free service to improve its products, and the panel says so.
 
 Known limits: arrows are straight, so very tangled diagrams can still cross shapes, and a label there may touch another arrow (about 2 to 6% of labels in random, tangled
-diagrams). Arrows are not attached, and moving a shape doesn't move its arrows. A decision
+diagrams). Arrows follow the shapes they touch (`arrows.ts`), but don't find a way around others. A decision
 is an orange ellipse, as there is no diamond. A very full board is summarized in part, and the result says how much was read.
 Two people who apply the same result at the same moment both add it. The limit per minute counts per process, so run only one runner.
 
@@ -820,6 +829,7 @@ Two people who apply the same result at the same moment both add it. The limit p
 | DELETE `/boards/:id/versions/:versionId` (only those saved by hand) | owner |
 | GET `/boards/:id/comments` | viewer |
 | POST `/boards/:id/comments` (`{id, body, objectId?, parentId?, mentions?}`) | commenter |
+| PATCH `/boards/:id/comments/:commentId` (`{body?}` or `{resolved?}`); DELETE the same | commenter (text: author; delete: author or owner) |
 | GET `/notifications`; POST `/notifications/read` (`{ids?}`) | yourself |
 | PATCH `/boards/:id` | editor |
 | DELETE `/boards/:id` | owner |
@@ -839,11 +849,9 @@ Two people who apply the same result at the same moment both add it. The limit p
 
 ## Not built yet
 
-- Resolving, editing and deleting comments.
-- Offline editing that survives closing the tab. Editing during a lost connection works only while the tab stays open.
-- Arrows don't stay attached to shapes.
+- Opening a board without a connection.
 - Saved objects of a type this version doesn't know are kept but not shown.
-- Dashboard templates and recent activity.
+- Recent activity on the dashboard.
 
 ## Decisions
 

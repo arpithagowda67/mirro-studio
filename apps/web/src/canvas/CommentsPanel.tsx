@@ -1,13 +1,13 @@
-import { MessageSquare, Reply, X } from "lucide-react";
+import { Check, MessageSquare, Pencil, Reply, RotateCcw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
-import { Avatar, Button, ErrorNote, inputClass, Loading } from "../components/ui.tsx";
+import { Avatar, Button, ConfirmDialog, ErrorNote, inputClass, Loading } from "../components/ui.tsx";
 import { ApiError, errorMessage } from "../lib/api.ts";
 import { canComment, type Role } from "../lib/roles.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
 import {
-  addComment, describeObject, LIST_LIMIT, listComments, matching, mentionsIn, openMention, threadsOf, type Comment, type Member, type NewComment,
+  addComment, changeComment, deleteComment, describeObject, LIST_LIMIT, listComments, matching, mentionsIn, openMention, threadsOf, type Comment, type Member, type NewComment,
 } from "./comments.ts";
 import { boundsOf } from "./geometry.ts";
 import type { LiveBoard } from "./live.ts";
@@ -36,7 +36,10 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
   const [marked, setMarked] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const shown = target ? comments?.filter(({ objectId }) => objectId === target.id) : comments;
-  const threads = threadsOf(shown ?? []);
+  const all = threadsOf(shown ?? []);
+  const [showResolved, setShowResolved] = useState(false);
+  const resolved = all.filter(({ first }) => first.resolvedAt !== null).length;
+  const threads = showResolved ? all : all.filter(({ first }) => first.resolvedAt === null);
   const mayWrite = role !== null && canComment(role);
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   // Not while its thread is out of sight, because another object is selected.
@@ -64,10 +67,12 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
     // It may have been written after this list was loaded. The list loads again when that is heard of.
     if (!comment) return;
     show(comment);
+    if (comments.find(({ id }) => id === (comment.parentId ?? comment.id))?.resolvedAt) setShowResolved(true);
     setMarked(comment.id);
     onArrived();
   }, [goTo, comments, show, onArrived]);
 
+  const entry = { boardId, userId, role, onChanged: load };
   const last = shown?.at(-1)?.id;
   // The newest may be a reply further up, and the one asked for may be anywhere.
   useEffect(() => {
@@ -107,6 +112,11 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
           </div>
         )}
         {!comments && !error && <Loading />}
+        {resolved > 0 && (
+          <button type="button" aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)} className="text-xs font-medium text-brand underline underline-offset-2">
+            {showResolved ? "Hide resolved" : `Show ${resolved} resolved`}
+          </button>
+        )}
         {shown?.length === 0 && <p className="text-sm text-muted">{target ? "No comments on this object yet." : "No comments yet."}</p>}
         {comments?.length === LIST_LIMIT && <p className="text-xs text-muted">Only the latest {LIST_LIMIT} comments are shown.</p>}
         <ul ref={list} className="space-y-3">
@@ -114,7 +124,12 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
             const object = first.objectId === null ? undefined : objects[first.objectId];
             return (
               <li key={first.id} className={`rounded-lg border p-3 text-sm ${first.id === marked ? "border-navy bg-paper" : "border-line"}`}>
-                <Entry comment={first} />
+                {first.resolvedAt && (
+                  <p className="mb-2 flex items-center gap-1 text-xs font-medium text-green-700">
+                    <Check size={14} aria-hidden /> Resolved
+                  </p>
+                )}
+                <Entry comment={first} answers={replies} {...entry} />
                 {!target &&
                   first.objectId !== null &&
                   (object ? (
@@ -128,20 +143,18 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
                   <ul aria-label={`Replies to ${first.author.name}`} className="mt-3 space-y-3 border-l-2 border-line pl-3">
                     {replies.map((reply) => (
                       <li key={reply.id} className={reply.id === marked ? "rounded-lg bg-paper outline-2 outline-offset-4 outline-navy" : ""}>
-                        <Entry comment={reply} />
+                        <Entry comment={reply} answers={[]} {...entry} />
                       </li>
                     ))}
                   </ul>
                 )}
                 {mayWrite && (
-                  <button
-                    type="button"
-                    aria-label={`Reply to ${first.author.name}`}
-                    onClick={() => setReplyingTo(first.id)}
-                    className="mt-2 flex items-center gap-1 text-xs font-medium text-muted hover:text-navy"
-                  >
-                    <Reply size={14} aria-hidden /> Reply
-                  </button>
+                  <div className="mt-2 flex items-center gap-4">
+                    <button type="button" aria-label={`Reply to ${first.author.name}`} onClick={() => setReplyingTo(first.id)} className={smallAction}>
+                      <Reply size={14} aria-hidden /> Reply
+                    </button>
+                    <ResolveButton boardId={boardId} comment={first} onChanged={load} />
+                  </div>
                 )}
               </li>
             );
@@ -164,20 +177,118 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
   );
 }
 
-/** Who wrote a comment, when, and what. */
-function Entry({ comment }: { comment: Comment }) {
+const smallAction = "flex items-center gap-1 text-xs font-medium text-muted hover:text-navy disabled:opacity-60";
+
+function ResolveButton({ boardId, comment, onChanged }: { boardId: string; comment: Comment; onChanged(): Promise<void> }) {
+  const { busy, error, submit } = useSubmit();
+  const done = comment.resolvedAt !== null;
+  return (
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          void submit(async () => {
+            await changeComment(boardId, comment.id, { resolved: !done });
+            await onChanged();
+          })
+        }
+        className={smallAction}
+      >
+        {done ? <RotateCcw size={14} aria-hidden /> : <Check size={14} aria-hidden />} {done ? "Reopen" : "Resolve"}
+      </button>
+      {error && <span role="alert" className="text-xs text-red-700">{error}</span>}
+    </>
+  );
+}
+
+interface EntryProps {
+  comment: Comment;
+  answers: Comment[];
+  boardId: string;
+  userId: string;
+  role: Role | null;
+  onChanged(): Promise<void>;
+}
+
+/** Who wrote a comment, when, and what. Its author can edit it, and delete it while nobody else has replied. */
+function Entry({ comment, answers, boardId, userId, role, onChanged }: EntryProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const { busy, error, submit } = useSubmit();
+  const mine = comment.author.id === userId && role !== null && canComment(role);
+  const mayDelete = role === "OWNER" || (mine && answers.every(({ author }) => author.id === userId));
+  const save = () =>
+    submit(async () => {
+      if (draft!.trim() !== comment.body) await changeComment(boardId, comment.id, { body: draft!.trim() });
+      setDraft(null);
+      await onChanged();
+    });
   return (
     <div data-comment-id={comment.id}>
       <div className="flex items-center gap-2">
         <Avatar name={comment.author.name} color={comment.author.color} />
         <div className="min-w-0">
           <p className="truncate font-medium">{comment.author.name}</p>
-          <p className="text-xs text-muted">{when(comment.createdAt)}</p>
+          <p className="text-xs text-muted">
+            {when(comment.createdAt)}
+            {comment.edited && " · edited"}
+          </p>
+        </div>
+        <div className="ml-auto flex shrink-0">
+          {mine && draft === null && (
+            <button type="button" aria-label="Edit comment" title="Edit" onClick={() => setDraft(comment.body)} className="rounded-md p-1 text-muted hover:bg-paper hover:text-navy">
+              <Pencil size={14} aria-hidden />
+            </button>
+          )}
+          {mayDelete && (
+            <button type="button" aria-label="Delete comment" title="Delete" onClick={() => setAsking(true)} className="rounded-md p-1 text-muted hover:bg-paper hover:text-red-700">
+              <Trash2 size={14} aria-hidden />
+            </button>
+          )}
         </div>
       </div>
-      <p className="mt-2 break-words whitespace-pre-wrap">
-        <Body comment={comment} />
-      </p>
+      {draft === null ? (
+        <p className="mt-2 break-words whitespace-pre-wrap">
+          <Body comment={comment} />
+        </p>
+      ) : (
+        <form
+          className="mt-2 space-y-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <textarea aria-label="Edit your comment" rows={3} maxLength={2000} autoFocus value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} className={`${inputClass} resize-none`} />
+          <ErrorNote>{error}</ErrorNote>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setDraft(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" busy={busy} disabled={!draft.trim()}>
+              Save
+            </Button>
+          </div>
+        </form>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title="Delete this comment?"
+          message={answers.length > 0 ? "Its replies are deleted too. This can't be undone." : "This can't be undone."}
+          action="Delete comment"
+          busy={busy}
+          error={error}
+          onClose={() => setAsking(false)}
+          onConfirm={() =>
+            void submit(async () => {
+              await deleteComment(boardId, comment.id);
+              setAsking(false);
+              await onChanged();
+            })
+          }
+        />
+      )}
     </div>
   );
 }

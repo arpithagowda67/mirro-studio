@@ -24,6 +24,8 @@ export interface JoinMessage {
   hearsRestores?: boolean;
   /** The same for `comments`. */
   hearsComments?: boolean;
+  /** The same for `closing`. */
+  hearsClosing?: boolean;
   /** This browser can take a large board compressed. */
   unzips?: boolean;
 }
@@ -86,6 +88,11 @@ export type ServerMessage =
   | ({ type: "restored" } & Restored)
   /** There is a new comment. What it says has to be asked for through the API. */
   | { type: "comments" }
+  /**
+   * The server is about to close the connection with this code. Proxies in between can hold back the
+   * real close for a long time, and until it arrives the page would go on showing the board.
+   */
+  | { type: "closing"; code: number }
   /** Your role on the board has changed. */
   | { type: "role"; role: Role }
   /** Others on the board: everyone if `all`, otherwise only who came, changed something or left. */

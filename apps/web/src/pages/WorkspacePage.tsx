@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { BoardList, type Board } from "../components/BoardList.tsx";
 import { NameDialog } from "../components/NameDialog.tsx";
+import { NewBoardDialog } from "../components/NewBoardDialog.tsx";
 import { PeopleEditor, type Person } from "../components/PeopleEditor.tsx";
 import { Button, ConfirmDialog, ErrorNote, Loading } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
@@ -90,15 +91,11 @@ export function WorkspacePage() {
         </section>
 
       {dialog === "board" && (
-        <NameDialog
-          title="New board"
-          label="Board title"
-          action="Create board"
-          maxLength={120}
+        <NewBoardDialog
           onClose={() => setDialog(null)}
-          onSave={async (title) => {
+          onSave={async (title, template) => {
             const { board } = await api<{ board: Board }>(`${path}/boards`, "POST", { title });
-            void navigate(`/boards/${board.id}`);
+            void navigate(`/boards/${board.id}`, { state: { template } });
           }}
         />
       )}

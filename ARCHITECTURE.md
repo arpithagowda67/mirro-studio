@@ -208,6 +208,7 @@ The role is the lowest one that is allowed.
 | `DELETE /api/boards/:id/versions/:versionId` | owner; only versions saved by hand |
 | `GET /api/boards/:id/comments` | viewer |
 | `POST /api/boards/:id/comments` | commenter |
+| `PATCH`, `DELETE /api/boards/:id/comments/:commentId` | commenter, for their own comments; every commenter may resolve, and the owner may delete any |
 | `GET /api/notifications`, `POST /api/notifications/read` | signed in; only the user's own |
 | `GET /api/boards/:id/ai/jobs`, `GET …/ai/jobs/:jobId` | viewer |
 | `POST /api/boards/:id/ai/jobs` | commenter for a summary or critique, otherwise editor |
@@ -237,12 +238,15 @@ sequenceDiagram
 |---|---|---|
 | `GET /api/boards/:id/comments` | – | The latest 500, oldest first |
 | `POST /api/boards/:id/comments` | `id` (UUID chosen by the browser), `body` (up to 2,000 characters), `objectId`, `parentId` (the comment it answers) and `mentions` (up to 20 user IDs), all optional | `201`; `200` if this comment already exists |
+| `PATCH /api/boards/:id/comments/:commentId` | `body` (author only) or `resolved` (first comment of a thread only) | `200` |
+| `DELETE /api/boards/:id/comments/:commentId` | – | `204`; `409` if others have replied and the user isn't the owner |
 | `GET /api/notifications` | – | The latest 50 and the number of unread ones |
 | `POST /api/notifications/read` | `ids`, or nothing for all of them | `204` |
 
 - **All or nothing:** the access of the author and of everyone mentioned is locked and checked in the transaction that saves. If one of them can't open the board, the answer is `422` and nothing is posted.
 - **Repeating is safe:** the same `id` again returns the comment that exists. With someone else's `id` the answer is `409`.
 - **Threads** have one level: a reply to a reply joins the same thread. A reply takes over the object of its thread, whatever the request says, and stays possible after that object was deleted. The comment it answers must be on the same board, otherwise the answer is `404`.
+- **Resolving** hides a thread until someone reopens it or replies. It doesn't count as an edit, and editing notifies nobody again.
 - **Objects:** an object that isn't on this board, or was deleted, gives `404`. Later deletion keeps the comment; the browser then shows "Object deleted".
 - **Live:** the message says only that there is something new. What it is comes through the API, which checks access. Tabs opened before this existed don't announce `hearsComments` when they join and are not told, because they would mistake the message for another one.
 - **Notifications** are made for mentions, and for a reply to everyone who has written in the thread. Someone who is also mentioned gets only the mention, someone who has lost access gets nothing, and the author is never told. Those of a board that the user can't open are neither listed, counted nor marked as read.
@@ -293,7 +297,7 @@ erDiagram
 | `AiJob` | AI requests, progress and proposals |
 | `AiUsage` | Accepted AI requests, for the limits. It has no relations, so deleting a board or account doesn't give requests back |
 
-`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out. The same goes for `Comment.resolvedAt`.
+`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out.
 
 | Migration | Adds |
 |---|---|
@@ -645,10 +649,10 @@ Tests use Vitest. Server and web tests run against a real PostgreSQL and real We
 |---|---|---|
 | `packages/board` | Document, undo and delete rules, restore, plans | 94 |
 | `packages/ai` | Answer checks, layout, one request per job, errors | 40 |
-| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, comments and notifications, demo guests, shutdown | 430 |
-| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards; mentions, and selecting without the right to edit | 195 |
+| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, comments and notifications, demo guests, shutdown | 435 |
+| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards; mentions, and selecting without the right to edit; edits left by closed tabs; arrows, export and templates | 216 |
 
-All 759 passed in the last full local run on 26 December 2026, with Node 24.24.0. In a run on 25 December, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
+All 785 passed in the last full local run on 26 December 2026, with Node 24.24.0. In a run on 25 December, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
 
 Tests cover all three version limits: 40 automatic, 20 manual and 10 made before restores. The intervals are tested with shortened times.
 
@@ -656,7 +660,9 @@ Tests cover all three version limits: 40 automatic, 20 manual and 10 made before
 - **Randomized collaboration:** simulated people edit, undo, delete and disconnect. Afterwards all copies and the database must be the same.
 - **AI is scripted.** No automated test calls Gemini. A few requests with the real model were made by hand, on small boards.
 
-**Not covered:** there is no CI pipeline, and the browser checks in Edge used scripts outside this repository. Firefox, Safari, real phones and load from many separate networks are untested.
+A GitHub workflow (`.github/workflows/ci.yml`) runs the type checks, the build and all suites after every push.
+
+**Not covered:** the browser checks in Edge used scripts outside this repository. Firefox, Safari, real phones and load from many separate networks are untested.
 
 ## 15. Deployment
 
@@ -694,7 +700,7 @@ flowchart LR
 
 | Limitation today | Possible improvement |
 |---|---|
-| Unsent edits are lost when a tab closes | Store them in the browser and apply them again |
+| Unsent edits of a closed tab wait until the board is opened again in the same browser | A service worker that sends them, and opens boards without a connection |
 | A refused edit takes that tab's other unsaved edits with it | Keep edits as separate steps and leave out only the refused one |
 | Deleted content stays in the document, which never shrinks | Server-side removal after a waiting period |
 | Opening a board with 2,000 objects can take more than 2 seconds, although the measured medians are below | Draw objects in a cheaper way when zoomed far out |
@@ -703,9 +709,7 @@ flowchart LR
 | 40 automatic versions may cover only a short time if people come and go often | Thin out older versions instead of deleting the oldest |
 | An object whose creation was undone can return through a late edit, even after a restore | A stricter rule for restored boards |
 | One server process | A message channel between servers, and shared presence |
-| Drawing many thousands of visible objects takes long. Below 40% zoom, notes have no shadow, which raised panning with 2,000 visible objects from about 18 to 60 frames per second | Simplified objects when zoomed out, or canvas rendering |
-| Arrows are not attached to shapes | Store which shapes an arrow connects |
-| Comments can't be resolved, edited or deleted | The table already has a column for resolving |
+| Drawing many thousands of visible objects takes long. Below 40% zoom, notes have no shadow, which raised panning with 2,000 visible objects from about 18 to 45–60 frames per second | Simplified objects when zoomed out, or canvas rendering |
+| Arrows follow the shapes they touch, but are straight | Route them around shapes |
 | The bell looks every 30 seconds outside the open board | A live connection for each person, not only for each board |
 | The sign-in token is in `localStorage` | Cookies that scripts can't read, next to Bearer tokens for the API |
-| No CI | Run type checks and all suites on every push |

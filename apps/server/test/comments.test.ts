@@ -227,6 +227,64 @@ describe("threads", () => {
   });
 });
 
+describe("changing comments", () => {
+  const start = async (by: Someone, fields: object = {}) => (await post(by, fields)).body.comment;
+  const change = (by: Someone, id: string, body: object, board = boardId) => api.call("PATCH", `/boards/${board}/comments/${id}`, by.token, body);
+  const erase = (by: Someone, id: string) => api.call("DELETE", `/boards/${boardId}/comments/${id}`, by.token);
+
+  it("only the author edits the text, and others see that it was edited", async () => {
+    const { id, edited } = await start(people.commenter);
+    expect(edited).toBe(false);
+    for (const person of [people.owner, people.editor, people.viewer]) expect((await change(person, id, { body: "No" })).status).toBe(403);
+    expect((await change(people.outsider, id, { body: "No" })).status).toBe(404);
+    for (const body of [{ body: " " }, { body: "x".repeat(2001) }, { resolved: "yes" }]) expect((await change(people.commenter, id, body)).status).toBe(400);
+    await new Promise((done) => setTimeout(done, 1100));
+    expect((await change(people.commenter, id, { body: " Better " })).body.comment).toMatchObject({ body: "Better", edited: true });
+    expect(await list(people.viewer)).toMatchObject([{ body: "Better", edited: true }]);
+  });
+
+  it("commenters resolve and reopen a conversation, which doesn't count as an edit, and a reply reopens it", async () => {
+    const { id } = await start(people.owner);
+    const reply = await start(people.editor, { parentId: id });
+    await new Promise((done) => setTimeout(done, 1100));
+    expect((await change(people.viewer, id, { resolved: true })).status).toBe(403);
+    expect((await change(people.commenter, reply.id, { resolved: true })).status).toBe(400);
+    const { body } = await change(people.commenter, id, { resolved: true });
+    expect(body.comment).toMatchObject({ resolvedAt: expect.any(String), edited: false });
+    expect((await change(people.editor, id, { resolved: false })).body.comment.resolvedAt).toBeNull();
+    await change(people.editor, id, { resolved: true });
+    await start(people.commenter, { parentId: id });
+    expect((await list(people.owner))[0].resolvedAt).toBeNull();
+  });
+
+  it("authors delete their own unless others have replied; the owner deletes any, with replies and notifications", async () => {
+    const own = await start(people.commenter);
+    expect((await erase(people.editor, own.id)).status).toBe(403);
+    expect((await erase(people.commenter, own.id)).status).toBe(204);
+    expect((await erase(people.commenter, own.id)).status).toBe(404);
+    const answered = await start(people.commenter);
+    await start(people.commenter, { parentId: answered.id });
+    const reply = await start(people.editor, { parentId: answered.id });
+    expect((await erase(people.commenter, answered.id)).status).toBe(409);
+    expect((await erase(people.editor, reply.id)).status).toBe(204);
+    await start(people.editor, { parentId: answered.id });
+    expect((await rows()).notifications).toBeGreaterThan(0);
+    expect((await erase(people.owner, answered.id)).status).toBe(204);
+    expect(await rows()).toEqual(nothing);
+  });
+
+  it("can't reach a comment through another board, and tells everyone on the board", async () => {
+    const { id } = await start(people.owner);
+    const other = await setupBoard(api);
+    expect((await change(other.owner, id, { resolved: true }, other.boardId)).status).toBe(404);
+    const tab = await connected(api, boardId, people.viewer);
+    await change(people.owner, id, { resolved: true });
+    await expect.poll(() => tab.commentMessages).toBe(1);
+    await erase(people.owner, id);
+    await expect.poll(() => tab.commentMessages).toBe(2);
+  });
+});
+
 describe("sending the same comment twice", () => {
   it("creates one, whether one after the other or at once", async () => {
     const comment = { id: randomUUID(), mentions: [people.editor.id] };

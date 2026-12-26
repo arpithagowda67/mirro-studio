@@ -13,13 +13,18 @@ export async function startNetwork(target: { url: string }) {
   let up = true;
   let silent = false;
   let connections = 0;
+  let holding = false;
   const server = createServer((near) => {
     if (!up) return void near.destroy();
     connections++;
     const far = connect(port, "localhost");
     for (const [from, to] of [[near, far], [far, near]] as const) {
       pipes.add(from);
-      from.on("data", (data) => void (silent || to.write(data)));
+      from.on("data", (data) => {
+        // The message that ends a WebSocket connection has four bytes and begins with this one.
+        const ends = holding && from === far && data.at(-4) === 0x88;
+        if (!silent) to.write(ends ? data.subarray(0, -4) : data);
+      });
       from.on("error", () => {});
       from.on("close", () => (pipes.delete(from), to.destroy()));
     }
@@ -39,6 +44,8 @@ export async function startNetwork(target: { url: string }) {
       if (to) port = Number(new URL(to.url).port);
       up = true;
     },
+    /** Passes everything on except for the end of the connection, as some proxies do. */
+    holdEnd: () => void (holding = true),
     goSilent: (value: boolean) => void (silent = value),
     close() {
       this.cut();

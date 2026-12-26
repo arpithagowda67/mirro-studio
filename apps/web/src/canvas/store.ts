@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { attachedTo, followShapes } from "./arrows.ts";
 import { applyChanges, byStackingOrder, mergeChanges, record, reuseObjects, tidyStep, type Step } from "./changes.ts";
 import { zAbove, type Person, type StepResult } from "@mirro/board";
 import type { Previews } from "./presence.ts";
@@ -120,6 +121,7 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
     let lastNudge: unknown;
     /** What it moved. Holding the key keeps moving just that, not what a frame has come to lie around. */
     let nudged: string[] = [];
+    let nudgedArrows: string[] = [];
     const latestStep = () => (shared ? shared.latestStep() : get().past.at(-1));
     const updateHistory = () =>
       set((s) => ({
@@ -333,12 +335,16 @@ export function createCanvasStore(initial: Objects, readOnly: boolean, shared?: 
         const goesOn = repeat && !!last && last === lastNudge;
         const targets = goesOn ? nudged.flatMap((id) => get().objects[id] ?? []) : withContents(selectedObjects(), get().objects);
         nudged = targets.map((o) => o.id);
+        // Those of the first press only, so that a shape on its way doesn't pick up arrows it passes.
+        const arrows = attachedTo(targets, get().objects).filter(({ arrow }) => !goesOn || nudgedArrows.includes(arrow.id));
+        nudgedArrows = arrows.map(({ arrow }) => arrow.id);
         get().begin();
         if (goesOn) {
           if (shared) extend = true;
           else set({ past: get().past.slice(0, -1), pending: last as Step });
         }
         get().preview(Object.fromEntries(targets.map((o) => [o.id, { x: o.x + dx, y: o.y + dy }])));
+        get().preview(followShapes(arrows, (id) => get().objects[id]));
         get().commit();
         lastNudge = latestStep();
       },

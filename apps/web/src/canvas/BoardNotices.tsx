@@ -29,10 +29,12 @@ export function CopyText({ text, action = "Copy the unsaved text" }: { text: str
   );
 }
 
-function statusText({ connected, unsaved, editable }: LiveState): string {
+function statusText({ connected, unsaved, kept, editable }: LiveState): string {
   if (!connected) {
     return unsaved
-      ? "Connection lost. Reconnecting… Keep this tab open: your latest changes aren't saved yet."
+      ? kept
+        ? "Connection lost. Reconnecting… Your latest changes are kept in this browser and sent when you are back."
+        : "Connection lost. Reconnecting… Keep this tab open: your latest changes aren't saved yet."
       : "Connection lost. Reconnecting…";
   }
   if (!editable) return "View only";

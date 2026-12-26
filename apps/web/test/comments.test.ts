@@ -12,7 +12,7 @@ const note = (id: string, x = 0): CanvasObject => ({ id, type: "sticky", x, y: 0
 
 it("puts replies under their comment, and one whose thread is missing on its own", () => {
   const comment = (id: string, parentId: string | null = null): Comment =>
-    ({ id, parentId, objectId: null, body: id, createdAt: "", author: { id: "a", name: "Ann", color: "#000" }, mentions: [] });
+    ({ id, parentId, objectId: null, body: id, createdAt: "", edited: false, resolvedAt: null, author: { id: "a", name: "Ann", color: "#000" }, mentions: [] });
   const threads = threadsOf([comment("lost", "too old"), comment("a"), comment("b"), comment("a1", "a"), comment("b1", "b"), comment("a2", "a")]);
   expect(threads.map(({ first, replies }) => [first.id, ...replies.map(({ id }) => id)])).toEqual([["lost"], ["a", "a1", "a2"], ["b", "b1"]]);
 });

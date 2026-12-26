@@ -6,7 +6,7 @@ import type * as Y from "yjs";
 import { z } from "zod";
 import {
   CLOSE, COLORS, fromBase64, OBJECT_TYPES, PRESENCE_LIMITS,
-  type CanvasObject, type CloseCode, type JoinMessage, type PresenceMessage,
+  type CanvasObject, type CloseCode, type JoinMessage, type PresenceMessage, type ServerMessage,
 } from "@mirro/board";
 import type { PrismaClient } from "@mirro/db";
 import { expiryOf, type TokenService } from "../auth/tokens.ts";
@@ -31,6 +31,7 @@ const joinMessage = z.object({
   vector: z.base64(),
   hearsRestores: z.boolean().optional(),
   hearsComments: z.boolean().optional(),
+  hearsClosing: z.boolean().optional(),
   unzips: z.boolean().optional(),
 }) satisfies z.ZodType<JoinMessage>;
 
@@ -120,7 +121,7 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
   async function join(socket: WebSocket, message: string) {
     const parsed = joinMessage.safeParse(parseJson(message));
     if (!parsed.success) return socket.close(CLOSE.badMessage);
-    const { token, boardId, vector, hearsRestores = false, hearsComments = false, unzips = false } = parsed.data;
+    const { token, boardId, vector, hearsRestores = false, hearsComments = false, hearsClosing = false, unzips = false } = parsed.data;
     // Edits have to wait for `joined`. Ignoring early ones would lose them without anyone noticing.
     const tooEarly = () => socket.close(CLOSE.badMessage);
     socket.on("message", tooEarly);
@@ -146,7 +147,10 @@ export function createLive({ db, tokens, log, webOrigins, joinTimeoutMs = 10_000
         if (socket.bufferedAmount > MAX_UNSENT) return socket.terminate();
         socket.send(message instanceof Uint8Array ? message : JSON.stringify(message));
       },
-      close: (code) => socket.close(code),
+      close(code) {
+        if (hearsClosing && socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: "closing", code } satisfies ServerMessage));
+        socket.close(code);
+      },
       handled(update) {
         unsaved -= update.length;
         if (unsaved <= MAX_UNSAVED) socket.resume();

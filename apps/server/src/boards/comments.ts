@@ -23,14 +23,22 @@ const newComment = z.object({
   mentions: z.array(z.uuid()).max(20).default([]),
 });
 
+const changedComment = z.object({ body: text(2000), resolved: z.boolean() }).partial();
+
 const shown = {
-  id: true, objectId: true, parentId: true, body: true, createdAt: true,
+  id: true, objectId: true, parentId: true, body: true, createdAt: true, updatedAt: true, resolvedAt: true,
   author: { select: { id: true, name: true, color: true } },
   mentions: { select: { user: { select: { id: true, name: true } } } },
 } satisfies Prisma.CommentSelect;
 
 type Row = Prisma.CommentGetPayload<{ select: typeof shown }>;
-const publicComment = ({ mentions, ...comment }: Row) => ({ ...comment, mentions: mentions.map(({ user }) => user) });
+/** Saving a comment sets both times, a moment apart. */
+const SAME_MOMENT_MS = 1000;
+const publicComment = ({ mentions, updatedAt, ...comment }: Row) => ({
+  ...comment,
+  edited: updatedAt.getTime() - comment.createdAt.getTime() > SAME_MOMENT_MS,
+  mentions: mentions.map(({ user }) => user),
+});
 
 const isTaken = (error: unknown) => error instanceof Error && "code" in error && error.code === "P2002";
 
@@ -107,6 +115,8 @@ export function commentRoutes(db: PrismaClient, boards: BoardAccess): Router {
           ...mentioned.map((userId) => ({ userId, boardId, type: "MENTION" as const })),
           ...following.filter((userId) => access.has(userId)).map((userId) => ({ userId, boardId, type: "REPLY" as const })),
         ];
+        // There is something to talk about again.
+        if (thread) await setResolved(tx, thread.id, null);
         return tx.comment.create({
           data: {
             id, boardId, objectId, parentId: thread?.id, authorId, body,
@@ -126,5 +136,59 @@ export function commentRoutes(db: PrismaClient, boards: BoardAccess): Router {
     }
   });
 
+  /** Changes the text of one's own comment, or marks a thread as resolved. Nobody is notified again. */
+  router.patch("/boards/:boardId/comments/:commentId", async (req, res) => {
+    const userId = currentUser(req).id;
+    const boardId = idParam(req, "boardId");
+    await requireBoardRole(db, userId, boardId, "COMMENTER");
+    const { body, resolved } = changedComment.parse(req.body);
+    const id = idParam(req, "commentId");
+    const comment = await db.$transaction(async (tx) => {
+      const { found } = await lockForChange(tx, boardId, id, userId);
+      if (body !== undefined && found.authorId !== userId) throw new HttpError(403, "Only the author can edit a comment");
+      if (resolved !== undefined && found.parentId !== null) throw new HttpError(400, "Only a whole conversation can be resolved");
+      if (body !== undefined && body !== found.body) await tx.comment.update({ where: { id }, data: { body } });
+      if (resolved !== undefined) await setResolved(tx, id, resolved ? new Date() : null);
+      return tx.comment.findUniqueOrThrow({ where: { id }, select: shown });
+    });
+    boards.commentsChanged(boardId);
+    res.json({ comment: publicComment(comment) });
+  });
+
+  /** Removes one's own comment, or as the board's owner anyone's. Replies go with the comment they answer. */
+  router.delete("/boards/:boardId/comments/:commentId", async (req, res) => {
+    const userId = currentUser(req).id;
+    const boardId = idParam(req, "boardId");
+    await requireBoardRole(db, userId, boardId, "COMMENTER");
+    const id = idParam(req, "commentId");
+    await db.$transaction(async (tx) => {
+      const { found, role } = await lockForChange(tx, boardId, id, userId);
+      if (role !== "OWNER") {
+        if (found.authorId !== userId) throw new HttpError(403, "Only the author or the board's owner can delete a comment");
+        if ((await tx.comment.count({ where: { parentId: id, authorId: { not: userId } } })) > 0) {
+          throw new HttpError(409, "Others have replied to this. Resolve the conversation instead, or ask the board's owner to delete it.");
+        }
+      }
+      await tx.comment.delete({ where: { id } });
+    });
+    boards.commentsChanged(boardId);
+    res.status(204).end();
+  });
+
   return router;
+}
+
+/** Keeps the time of the last edit, because this isn't one. */
+const setResolved = (tx: Prisma.TransactionClient, id: string, at: Date | null) =>
+  tx.$executeRaw`UPDATE "Comment" SET "resolvedAt" = ${at} WHERE id = ${id} AND ("resolvedAt" IS NULL) <> ${at === null}`;
+
+/** The comment, which nobody else can change or answer until the transaction ends, and what this user may do now. */
+async function lockForChange(tx: Prisma.TransactionClient, boardId: string, id: string, userId: string) {
+  const access = (await lockBoardAccess(tx, boardId, [userId])).get(userId);
+  if (!access) throw new HttpError(404, "Board not found");
+  assertRole(access.role, "COMMENTER");
+  await tx.$queryRaw`SELECT id FROM "Comment" WHERE id = ${id} FOR UPDATE`;
+  const found = await tx.comment.findFirst({ where: { id, boardId }, select: { authorId: true, parentId: true, body: true } });
+  if (!found) throw new HttpError(404, "This comment is no longer there");
+  return { found, role: access.role };
 }

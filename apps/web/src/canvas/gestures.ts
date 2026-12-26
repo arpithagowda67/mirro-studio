@@ -1,3 +1,4 @@
+import { attachedTo, followShapes, type Attached } from "./arrows.ts";
 import { boxFromPoints, boundsOf, defaultBox, drawnBox, fitResized, contains, overlaps, resize, toWorld, usableBox, withContents } from "./geometry.ts";
 import type { CanvasStore } from "./store.ts";
 import type { CanvasObject, Handle, ObjectType, Point } from "./types.ts";
@@ -14,8 +15,8 @@ type Gesture =
   | { kind: "pan"; tap?: Point; objectId?: string }
   | { kind: "pinch" }
   | { kind: "marquee"; from: Point; base: string[]; dragged: boolean }
-  | { kind: "move"; from: Point; tapped: string; originals: CanvasObject[]; dragged: boolean }
-  | { kind: "resize"; from: Point; handle: Handle; original: CanvasObject }
+  | { kind: "move"; from: Point; tapped: string; originals: CanvasObject[]; arrows: Attached[]; dragged: boolean }
+  | { kind: "resize"; from: Point; handle: Handle; original: CanvasObject; arrows: Attached[] }
   | { kind: "draw"; from: Point; type: ObjectType; object: CanvasObject | null };
 
 export interface Press {
@@ -52,7 +53,7 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
     const original = s.objects[s.selected[0] ?? ""];
     if (press.handle && original) {
       s.begin();
-      return { kind: "resize", from, handle: press.handle, original };
+      return { kind: "resize", from, handle: press.handle, original, arrows: attachedTo([original], s.objects) };
     }
     const id = press.objectId;
     if (!id) {
@@ -69,7 +70,7 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
     s.begin();
     // Decided once, when the drag starts, so a frame doesn't pick up what it passes over.
     const originals = withContents(selected.flatMap((selectedId) => s.objects[selectedId] ?? []), s.objects);
-    return { kind: "move", from, tapped: id, originals, dragged: false };
+    return { kind: "move", from, tapped: id, originals, arrows: attachedTo(originals, s.objects), dragged: false };
   }
 
   /** Updates the current drag for a pointer at `point`. Also called when the view moves under it. */
@@ -90,8 +91,10 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
     } else if (g.kind === "move") {
       if (!(g.dragged ||= farEnough)) return;
       s.preview(Object.fromEntries(g.originals.map((o) => [o.id, { x: o.x + dx, y: o.y + dy }])));
+      s.preview(followShapes(g.arrows, (id) => store.getState().objects[id]));
     } else if (g.kind === "resize") {
       s.preview({ [g.original.id]: resize(g.original, g.handle, dx, dy) });
+      s.preview(followShapes(g.arrows, (id) => store.getState().objects[id]));
     } else if (g.type !== "sticky" && g.type !== "text") {
       const box = drawnBox(g.type, g.from, to);
       if (g.object) s.preview({ [g.object.id]: box });
@@ -121,6 +124,7 @@ export function createGestures(store: CanvasStore, heightForText: (object: Canva
       if (object && !usableBox(object.type, object)) return s.cancel();
       const height = object && heightForText(object);
       if (object && height !== undefined) s.preview({ [object.id]: fitResized(object, g.handle, height) });
+      s.preview(followShapes(g.arrows, (id) => store.getState().objects[id]));
       s.commit();
     } else if (g.kind === "draw") {
       if (!s.pending) return;

@@ -18,8 +18,9 @@ import { getLiveBoard, holdLiveBoard } from "./openBoards.ts";
 import { SelectionBar } from "./SelectionBar.tsx";
 import { SelectionLayer } from "./SelectionLayer.tsx";
 import { boardKey } from "./storage.ts";
-import { CanvasContext, createCanvasStore, useCanvas, useCanvasStore } from "./store.ts";
+import { CanvasContext, createCanvasStore, useCanvas, useCanvasStore, type CanvasStore } from "./store.ts";
 import { Toolbar } from "./Toolbar.tsx";
+import { TEMPLATES, templateObjects, type TemplateId } from "./templates.ts";
 import { useGestures } from "./useGestures.ts";
 import { useShortcuts } from "./useShortcuts.ts";
 import { createVoice } from "./voice.ts";
@@ -35,6 +36,10 @@ interface BoardCanvasProps {
   /** Called when the role on the live board is known, and whenever it changes. */
   onRole(role: Role): void;
   panels: Panels;
+  /** What to put on the board once it has arrived, if it is still empty. */
+  template: TemplateId | null;
+  /** Called when that has been done. */
+  onFilled(): void;
 }
 
 /** What is open beside the canvas. The buttons for it are outside of it. */
@@ -47,7 +52,7 @@ export interface Panels {
 }
 
 /** The whiteboard for one board. Give it a new `key` when the board or the user changes. */
-export function BoardCanvas({ boardId, userId, onRole, panels }: BoardCanvasProps) {
+export function BoardCanvas({ boardId, userId, onRole, panels, template, onFilled }: BoardCanvasProps) {
   const [live] = useState(() => getLiveBoard(userId, boardId));
   useEffect(() => holdLiveBoard(live), [live]);
   const { loaded, ended, role } = useStore(live.state);
@@ -57,7 +62,7 @@ export function BoardCanvas({ boardId, userId, onRole, panels }: BoardCanvasProp
 
   if (ended) return <BoardEnded live={live} ended={ended} />;
   if (!loaded) return <LoadingBoard />;
-  return <Canvas live={live} boardId={boardId} userId={userId} storageKey={boardKey(userId, boardId)} panels={panels} />;
+  return <Canvas live={live} boardId={boardId} userId={userId} storageKey={boardKey(userId, boardId)} panels={panels} template={template} onFilled={onFilled} />;
 }
 
 function LoadingBoard() {
@@ -73,7 +78,7 @@ function LoadingBoard() {
   );
 }
 
-interface CanvasProps {
+interface CanvasProps extends Pick<BoardCanvasProps, "template" | "onFilled"> {
   live: LiveBoard;
   boardId: string;
   userId: string;
@@ -81,10 +86,15 @@ interface CanvasProps {
   panels: Panels;
 }
 
-function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
+function Canvas({ live, boardId, userId, storageKey, panels, template, onFilled }: CanvasProps) {
   const [store] = useState(() => createLiveCanvas(live));
   useEffect(() => connectCanvas(store, live), [store, live]);
   const readOnly = useStore(store, (s) => s.readOnly);
+  useEffect(() => {
+    if (!template || readOnly) return;
+    if (Object.keys(store.getState().objects).length === 0) fillWith(store, template);
+    onFilled();
+  }, [store, template, readOnly, onFilled]);
   const role = useStore(live.state, (s) => s.role);
   const [shownId, setShownId] = useState<string | null>(null);
   // Kept here so that text which is not on the board yet outlives closing the panel.
@@ -307,7 +317,14 @@ const VisibleObjects = memo(function VisibleObjects() {
     .map((o) => <ObjectView key={o.id} object={o} editing={o.id === editingId} />);
 });
 
+/** Adds a template in one undo step, and shows all of it. */
+function fillWith(store: CanvasStore, id: TemplateId) {
+  store.getState().edit(Object.fromEntries(templateObjects(id).map((object) => [object.id, object])));
+  store.getState().fit();
+}
+
 function EmptyHint() {
+  const store = useCanvasStore();
   const empty = useCanvas((s) => Object.keys(s.objects).length === 0 && s.pending === null);
   const readOnly = useCanvas((s) => s.readOnly);
   if (!empty) return null;
@@ -327,6 +344,21 @@ function EmptyHint() {
             ? "What others add shows up here right away."
             : "Pick a tool to start, or press N and click to add a sticky note."}
         </p>
+        {!readOnly && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-sm">
+            <span className="text-muted">Or start with a template:</span>
+            {TEMPLATES.map(({ id, name }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => fillWith(store, id)}
+                className="pointer-events-auto rounded-lg border border-line bg-white px-3 py-1.5 font-medium shadow-sm transition hover:border-brand hover:text-brand"
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
