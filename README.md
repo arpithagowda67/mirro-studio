@@ -38,7 +38,16 @@ As of 26 December 2026:
 
 ## Test logins and instructions for evaluators
 
-For the live demo at https://mirro-studio.onrender.com. No password is needed:
+For the live demo at https://mirro-studio.onrender.com/login. All four accounts have the password `MirroDemo2026!` and share the board **Shared demo board**, which is on their dashboard:
+
+| Role | Email | Password |
+|---|---|---|
+| Owner | `owner@mirro-demo.example.com` | `MirroDemo2026!` |
+| Editor | `editor@mirro-demo.example.com` | `MirroDemo2026!` |
+| Commenter | `commenter@mirro-demo.example.com` | `MirroDemo2026!` |
+| Viewer | `viewer@mirro-demo.example.com` | `MirroDemo2026!` |
+
+These logins are public and only for testing, so please don't change the passwords or put anything private on the board. If someone has changed the board, **History** → **Original demo board** → **Restore this version** brings it back. If a login doesn't work any more, use one of these ways, which need no password:
 
 | You want | Do this |
 |---|---|
@@ -46,7 +55,7 @@ For the live demo at https://mirro-studio.onrender.com. No password is needed:
 | **All four roles on one board** | [Run the short script below](#faster-all-four-roles-in-one-step). It makes an owner, an editor, a commenter and a viewer |
 | **The way a real team starts** | Create your own accounts, as described next. It takes a few minutes |
 
-There is no shared password on purpose: everyone gets a board of their own, so evaluators can't disturb each other.
+These three give you a board of your own, so nobody else can disturb your test.
 
 One browser profile holds one sign-in at a time. Use a separate browser, profile or private window for each person.
 
@@ -595,6 +604,7 @@ I planned and directed this project and used Claude Code as an assistant for cod
 
 ### Where AI helped, and what I had checked
 
+- **Across the project:** Claude Code wrote much of the code from my requirements, including sign-in and roles, the canvas, comments, version history, voice notes and the deployment setup. I reviewed the results of each phase, and automated tests and checks on the live site covered the main features.
 - **Collaboration code and its tests:** checked with six simulated people editing, undoing and disconnecting at random.
 - **AI prompts and diagram layout:** tried with the real Gemini on made-up boards. That showed a "No" label at the wrong arrow, which was then fixed.
 - **Still imperfect:** one real summary missed an action item, so a person reviews every AI result before it reaches the board.
