@@ -182,7 +182,8 @@ it("when the old server stops, everyone goes on at the new one with nothing refu
   asha.edit({ old: note("old") });
   olga.edit({ new: note("new") });
   await Promise.all([asha.allSaved(), olga.allSaved()]);
-  await chitra.shows({ old: note("old") });
+  // Olga's note is there too if it was saved first.
+  await chitra.shows(expect.objectContaining({ old: note("old") }));
   asha.edit({ last: note("last") });
   await old.stop();
   await Promise.all([asha.isClosed(CLOSE.restarting), chitra.isClosed(CLOSE.restarting)]);
