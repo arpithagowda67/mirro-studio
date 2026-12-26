@@ -7,14 +7,14 @@ import { Button } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { canEdit } from "../lib/roles.ts";
 import { useSession } from "../lib/session.ts";
-import { useWorkspaces } from "../lib/workspaces.ts";
+import { useWorkspaces, type Workspace } from "../lib/workspaces.ts";
 
 export function HomePage() {
   const user = useSession((state) => state.user)!;
   const navigate = useNavigate();
-  const workspaces = useWorkspaces((state) => state.workspaces);
+  const { workspaces, load } = useWorkspaces();
   const [creating, setCreating] = useState(false);
-  // New boards go into the first workspace where this person may make some.
+  // New boards go into the first workspace where this person may make some. Without one, they get their own.
   const target = workspaces?.find((workspace) => canEdit(workspace.role));
 
   return (
@@ -23,7 +23,7 @@ export function HomePage() {
         <div className="relative z-10 min-w-0 md:max-w-[55%]">
           <h1 className="text-3xl leading-tight font-extrabold tracking-tight wrap-break-word sm:text-4xl">Welcome, {user.name}</h1>
           <p className="mt-2 text-navy/75">Start a board, bring your team in, and let the AI help you sort the ideas.</p>
-          <Button disabled={!target} onClick={() => setCreating(true)} className="mt-5 min-h-11 px-5 text-base font-semibold">
+          <Button disabled={!workspaces} onClick={() => setCreating(true)} className="mt-5 min-h-11 px-5 text-base font-semibold">
             <Plus size={18} aria-hidden /> New board
           </Button>
         </div>
@@ -46,7 +46,7 @@ export function HomePage() {
           ))}
         </ul>
       </section>
-      {creating && target && (
+      {creating && (
         <NameDialog
           title="New board"
           label="Board title"
@@ -54,7 +54,12 @@ export function HomePage() {
           maxLength={120}
           onClose={() => setCreating(false)}
           onSave={async (title) => {
-            const { board } = await api<{ board: Board }>(`/workspaces/${target.id}/boards`, "POST", { title });
+            let id = target?.id;
+            if (!id) {
+              id = (await api<{ workspace: Workspace }>("/workspaces", "POST", { name: "My workspace" })).workspace.id;
+              await load(); // So that trying again doesn't make another one.
+            }
+            const { board } = await api<{ board: Board }>(`/workspaces/${id}/boards`, "POST", { title });
             void navigate(`/boards/${board.id}`);
           }}
         />

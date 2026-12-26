@@ -44,7 +44,7 @@ export function Sidebar() {
         </div>
         <ErrorNote>{error}</ErrorNote>
         {!workspaces && !error && <Loading />}
-        {workspaces?.length === 0 && <p className="px-3 text-sm text-muted">You aren't in any workspace. Create one to start making boards.</p>}
+        {workspaces?.length === 0 && <p className="px-3 text-sm text-muted">You have no workspace. “New board” on the dashboard makes one for you.</p>}
         <ul className="space-y-1">
           {workspaces?.map(({ id, name, role }) => (
             <li key={id}>
