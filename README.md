@@ -2,7 +2,7 @@
 
 **A real-time collaborative whiteboard where teams think together, and AI helps turn the result into structure.**
 
-Live demo: **https://mirro-studio.onrender.com** (free hosting: the first visit after a quiet period can take up to a minute, or show an error page once; then reload)
+Live demo: **https://mirro-studio.onrender.com** (free hosting: if it has just restarted, the first visit can take up to a minute or show an error page once; then reload)
 
 Built for the Accio India AI Open 2026, Round 2 (Full Stack Developer – Scale). For the technical design, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -31,15 +31,14 @@ As of 26 December 2026:
 
 | Status | What | Where |
 |---|---|---|
-| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board), [comments, mentions and notifications](#comments-mentions-and-notifications) | Branch `feat/realtime-collaboration`, and the live demo |
-| **Implemented, not deployed yet** | [Voice notes](#voice-notes) and the [AI critique](#ai-assistance-google-gemini) of a board | Not on the live demo yet |
+| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board), [comments, mentions and notifications](#comments-mentions-and-notifications), [voice notes](#voice-notes), [AI critique](#ai-assistance-google-gemini) | Branch `feat/realtime-collaboration`, and the live demo |
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
 The `main` branch holds the complete project. The live demo is deployed from `feat/realtime-collaboration`.
 
 ## Test instructions for evaluators
 
-For the live demo at https://mirro-studio.onrender.com. There are no shared logins: you create your own accounts, which takes a few minutes. The server sleeps when nobody uses it, so the first page can take about a minute.
+For the live demo at https://mirro-studio.onrender.com. There are no shared logins: you create your own accounts, which takes a few minutes.
 
 One browser profile holds one sign-in at a time. Use a separate browser, profile or private window for each person.
 
@@ -51,7 +50,7 @@ One browser profile holds one sign-in at a time. Use a separate browser, profile
 
 ### 2. Create a workspace and a board (owner)
 
-1. On the dashboard choose **New workspace**, enter a **Workspace name**, then **Create workspace**.
+1. In the sidebar of the dashboard choose the **+** beside **Workspaces**, enter a **Workspace name**, then **Create workspace**. You can also use the workspace you already have.
 2. Choose **New board**, enter a **Board title**, then **Create board**.
 
 ### 3. Invite the others (owner)
@@ -74,6 +73,28 @@ One browser profile holds one sign-in at a time. Use a separate browser, profile
 With two windows side by side, an editor's changes appear in the other window as they are made. If a commenter mentions the owner with `@`, the owner's bell shows it.
 
 These steps were run on the live site on 26 December 2026 with throwaway accounts, and all of them worked. One thing is slower than it should be: if you remove someone who has the board open, they lose access and receive no more changes straight away, but their page can keep showing the old board for 20 seconds or more.
+
+### 5. Check the features
+
+Sign in as an editor or owner, open a board, and keep a second browser window open with another account on the same board.
+
+| Feature | Do this | You should see |
+|---|---|---|
+| Whiteboard | Press `N`, click the board and type. Try `T`, `R`, `O`, `A` and `F` | A sticky note, text, rectangle, circle, arrow and frame |
+| Move and style | Drag objects, resize one, choose a colour, drag a frame | The frame takes along what is inside it |
+| Undo | `Ctrl+Z`, then `Ctrl+Shift+Z` | Only your own last change goes and comes back |
+| Live editing | Edit in both windows at once | Both changes stay. You see the other person's cursor and selection |
+| Lost connection | In F12 → Network choose "Offline", edit, then go online again. Don't close the tab | Your edits are sent, and the other window shows them |
+| Comments | Select a note, choose **Comments**, write `@` and pick a person | The comment appears in both windows, and that person's bell shows 1 |
+| Version history | **History** → **Save the current board**. Change something, click the saved version, **Restore this version** | First a preview, then the old board for everyone |
+| Group notes | Select 3 or more notes, **AI** → **Group selected notes** | Proposed groups. The board changes only after **Apply to board** |
+| Diagram | **AI** → describe a process → **Draw diagram** | A preview, then shapes and arrows after **Add to board** |
+| Summary | **AI** → **Summarize** | Summary, decisions and action items |
+| Critique | **AI** → **Critique this board**, tick a point, **Add 1 comment** | The point becomes a comment |
+| Voice notes | Chrome on a computer: microphone button → **Start recording**, speak, **Stop**, **Create one note** | Your words on a sticky note |
+| Settings | Change your name or colour, then your password | Your cursor and avatar change. Other devices are signed out |
+
+AI uses Google's free service. If it is overloaded or its quota is used up, the panel says so; try again after a few minutes.
 
 ### Faster: all four roles in one step
 
@@ -103,7 +124,7 @@ Mirro keeps this in one place. People edit the same board at the same time, and 
 
 ## Features
 
-Everything in this section is implemented. All of it, including [version history and restore](#version-history), is live on https://mirro-studio.onrender.com, except [voice notes](#voice-notes) and the AI critique, which are not deployed yet.
+Everything in this section is implemented. All of it, including [version history and restore](#version-history), is live on https://mirro-studio.onrender.com.
 
 ### Whiteboard
 
@@ -125,6 +146,7 @@ Everything in this section is implemented. All of it, including [version history
 - Accounts, workspaces and boards
 - Four roles: owner, editor, commenter and viewer, per workspace or per board
 - Share links that give a chosen role (never owner) and can be revoked
+- A sign-in ends after 24 hours. An open page then goes to the sign-in page and says why
 
 ### Comments, mentions and notifications
 
@@ -153,7 +175,7 @@ Everything in this section is implemented. All of it, including [version history
 | Group notes | Sorts 2 to 100 selected sticky notes into titled frames by theme | Editors and owners |
 | Text to diagram | Turns a description into shapes, arrows and labels | Editors and owners |
 | Board summary | Summary, themes, decisions and action items, which can be added to the board | Commenters too; adding it to the board needs an editor |
-| Critique (not deployed yet) | Points out unclear ideas, gaps, contradictions, risks, overlaps, suggestions and open questions | Commenters too |
+| Critique | Points out unclear ideas, gaps, contradictions, risks, overlaps, suggestions and open questions | Commenters too |
 
 A critique never changes the board. You tick the points you agree with, and only those become ordinary comments, in your name and on the note they are about. A point is added only once, even if two people approve it. These comments notify nobody, because they mention nobody.
 
@@ -198,17 +220,25 @@ The page now connects, loads its details and prepares the board at the same time
 | Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
 | Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
 | Opening large boards | A board with 2,000 objects usually opens in less than the 2 seconds we aim for, but **this is not guaranteed**: one of seven measured first visits took 3.05 s. See [Opening a board](#opening-a-board) |
-| Voice notes | Only where the browser recognises speech on the device (Chrome on a computer). Not yet tested with a real microphone, so the accuracy is unknown. Phones: the panel fits, but recognition is not expected to work |
+| Voice notes | Only where the browser recognises speech on the device (Chrome on a computer). Tried with a real microphone in Chrome, where it worked, but the accuracy was not measured. Phones: the panel fits, but recognition is not expected to work |
 | Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning was slow (about 7 frames per second in the last measurement) |
 | Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
 | Scale | One server process holds the live connections. Running several permanently is not supported |
 | AI | Free quota, usage limits, and answers that can be incomplete or wrong. One live summary missed an action item |
-| Free hosting | Render's free plan sleeps after 15 minutes without traffic |
+| Free hosting | Render's free plan puts an app to sleep after 15 minutes without traffic. The demo visits itself every 5 minutes to prevent this. After a restart, the first visit can still be slow or show an error once |
 | Not tested | Firefox, Safari and real phones |
 
 ## Screenshots
 
 Taken on the [live site](https://mirro-studio.onrender.com) on 26 December 2026, with test users and made-up content.
+
+**Sign-in page and dashboard**
+
+![Sign-in form on a whiteboard with loose sticky notes](docs/screenshots/06-sign-in.png)
+
+The notes can be dragged, and "Sort the notes" groups them.
+
+![Dashboard with sidebar, recent boards and what a board can do](docs/screenshots/07-dashboard.png)
 
 **Whiteboard**
 
@@ -420,7 +450,7 @@ The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No t
 | `npm run typecheck` | Types in all workspaces | no |
 | `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
 
-In the last full run (26 December 2026, locally on Windows) all 746 tests passed with Node 24.24.0: 418 server, 194 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
+In the last full run (26 December 2026, locally on Windows) all 747 tests passed with Node 24.24.0: 419 server, 194 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
 
 With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
@@ -463,7 +493,7 @@ Six requests for the first three features, made by hand on 25 December 2026, wit
 | Text to diagram | 7 shapes and 7 arrows, correct process. One "No" label was drawn at the wrong arrow; **fixed afterwards** | 4.6 s | 259 / 459 | Worked | 3.2 s |
 | Board summary | The one decision and all 3 action items | 1.2 s | 338 / 210 | Worked, but **missed one action item** that had no owner | 1.4 s |
 
-In both runs, applying, editing and undoing the results worked. The critique got one real request on 26 December 2026, from a local script with 8 made-up notes: after 3.6 s it named the contradicting launch dates, the duplicate, the unclear note and one risk that were in them. It was not tried live or on the screen with the real Gemini.
+In both runs, applying, editing and undoing the results worked. The critique got one real request on 26 December 2026, from a local script with 8 made-up notes: after 3.6 s it named the contradicting launch dates, the duplicate, the unclear note and one risk that were in them. The one live request, on the same day, failed because Google answered that its service was overloaded (503). The panel said so and nothing changed. So the critique has **not yet been seen working live with the real Gemini**.
 
 **Not tested with the real Gemini:** large or messy boards, other languages, many people asking at once, and how much answers vary.
 
@@ -498,7 +528,7 @@ Pushing does not deploy, because automatic deployment is off in `render.yaml`. S
 
 **Limits of the free plans**
 
-- Render's free app has 0.1 CPU and 512 MB of memory. It sleeps after 15 minutes without traffic, and waking up can take up to a minute.
+- Render's free app has 0.1 CPU and 512 MB of memory. It sleeps after 15 minutes without traffic, and waking up can take up to a minute. The server therefore visits its own public address every 5 minutes, which uses about 744 of the 750 free hours in a month.
 - There is room for one app only, so the worker is not deployed. `AI_IN_API=true` replaces it.
 - Neon's database sleeps when idle. Render's health check asks for a file instead of the database, so that it can.
 

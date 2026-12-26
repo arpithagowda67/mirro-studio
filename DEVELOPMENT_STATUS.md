@@ -69,7 +69,8 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 - **`TRUST_PROXY` is 3**, measured on the live app. With 1 and 2, one visitor was counted under changing addresses. With 4, an
   invented `X-Forwarded-For` got around the limit. With 3 the count was steady and couldn't be fooled. Measure again if
   Render or a domain of our own changes the way to the app.
-- **The free app sleeps** after 15 minutes without a visitor or live connection. The next visitor may wait up to a minute.
+- **The free app sleeps** after 15 minutes without a visitor or live connection. The next visitor may wait up to a minute or see a 502 once.
+  Since `90510ca` the server visits its own public address (`RENDER_EXTERNAL_URL`) every 5 minutes, so that it stays awake.
 
 ### Database migrations
 
@@ -79,7 +80,7 @@ and fill it in, then `npm install`, `npm run db:generate`, `npm run db:deploy`, 
 | `20261222010000_token_version` | Lets a password change end other sign-ins |
 | `20261223000000_board_sessions` | `BoardSession`: which user each editing session belongs to |
 | `20261225000000_ai_usage` | `AiUsage`: accepted AI requests, for the limits |
-| `20261226000000_version_history` | Columns for `BoardVersion`, which was empty until now. It only adds. Applied to the local test database and, on 25 Dec, to the live one. **Not to the local development database yet** |
+| `20261226000000_version_history` | Columns for `BoardVersion`, which was empty until now. It only adds. Applied to the local test database and, on 25 Dec, to the live one. Also applied to the local development database on 26 Dec |
 
 `npm run db:deploy` applies them to `DATABASE_URL`. The test database needs them too:
 
@@ -108,7 +109,7 @@ The tables for comments, mentions and notifications have existed since the first
 - [ ] 5. Snapshots (done, see below), version history (done, live since 25 Dec, `8c2bbb1`), offline storage, permanent removal of deleted objects
 - [x] 6. Comments, mentions, notifications: live since 26 Dec (`414f7f6`)
 - [x] 7. AI facilitator: live since 25 Dec (`57ba3a5`)
-- [x] Bonus: voice notes and AI critique: built and tested locally on 26 Dec, **not deployed**
+- [x] Bonus: voice notes and AI critique: live since 26 Dec (`90510ca`)
 - [ ] 8. Wider tests, 2,000-object performance (opening live: median 1.71 s, not guaranteed; panning is still slow; the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
@@ -336,7 +337,22 @@ Local checks before the deployment:
   types as fast as possible, the old version failed 14 of 20 times and the fixed one never. That check is not part of this repository,
   because the tests here run without a browser.
 
-## Voice notes (`apps/web/src/canvas/voice.ts`, `VoicePanel.tsx`): built on 26 Dec, not deployed
+## Live on 26 Dec, new look, voice notes and critique
+
+`90510cae2a9af9874cfabf8f7d55b33db188253d` went live on Render on 26 Dec (`dep-dcnnu53tqb8s73dlmcsg`). It needed no migration.
+
+- **New:** sign-in page, dashboard with sidebar, settings page, showing a password, a link from a board to the dashboard. A sign-in ends after
+  24 hours (evaluation tokens: 7 days). The page asks the server before it signs out, so a wrong clock does no harm.
+- **Fixed:** while a password was being changed, a request with the old token could sign the same tab out.
+- **Before the deployment:** all 747 automated tests (server 419, web 194, shared document 94, AI 40) and 99 browser checks passed.
+- **Live, with new test accounts:** 9 checks of the new parts and 13 of 14 of sign-up, roles and sharing passed. The other is the known
+  delay: the page of a removed person closes late, although the server refuses them at once.
+- **A test corrected:** "never joins with someone else's sign-in" took the token away only after cutting the network. A new attempt could begin just
+  before, rightly with the person's own token. The order is now the other way round; it passed 300 times in a row.
+- **Staying awake, not proven yet:** 18 minutes after the last check the site answered in 0.4 s without having restarted. But it had also been
+  opened by hand in between, so this doesn't show that its own visits are enough.
+
+## Voice notes (`apps/web/src/canvas/voice.ts`, `VoicePanel.tsx`): live since 26 Dec
 
 - One of the contest's optional bonus features ("voice stickies"). Browser only: no server, database or package change.
 - **On the device only:** `processLocally` is always set. Where the browser can't do that, there is no recording, because browsers would
@@ -348,10 +364,9 @@ Local checks before the deployment:
 - **In real browsers, locally:** Edge with the stand-in (record, correct, create, live for others, undo and redo, keys, blocked microphone,
   phone size) and Edge as it is (explained as unsupported, typing works). In Chrome the English download took about 70 seconds, and
   recording started and stopped with the real engine.
-- **Not verified:** real speech becoming text. No real microphone was used, and Chrome returned no words for computer-made speech fed in
-  as a fake microphone, with and without Mirro. Try it by hand before relying on it.
+- **Real speech:** tried by hand in Chrome with a real microphone, and the words arrived on the sticky note. The accuracy was not measured.
 
-## AI critique (`packages/ai/src/tasks.ts`, `apps/web/src/canvas/AiPanel.tsx`): built on 26 Dec, not deployed
+## AI critique (`packages/ai/src/tasks.ts`, `apps/web/src/canvas/AiPanel.tsx`): live since 26 Dec
 
 - The second optional bonus feature. The job type existed in the database since the first migration, so there is **no new migration**.
 - Runs through the same jobs, limits, model and key as the other AI features: one request, no retries. It reads the text on the board in
@@ -374,8 +389,9 @@ Local checks before the deployment:
   saving snapshots of earlier tests' boards, so these tests now have their own server. One in `live-saving.test.ts` waited 20 s for a second
   server on a random port; it now takes a free port and waits up to 45 s. Why it didn't start that time isn't known. Afterwards the
   complete server suite passed twice (418 each).
-- **AI browser checks:** one of five timed out once while other checks ran at the same time; the group then passed three times alone.
+- **AI browser checks:** one of five timed out once. The cause was Mirro's own limit of 10 AI requests per minute, which the checks together reached.
 - **Real Gemini:** one request from a script with made-up notes, good answer after 3.6 s. Not tried on larger boards.
+  The one live request on 26 Dec failed with Google's 503 (overloaded). The panel explained it and the board stayed as it was.
 
 ## Verified on 26 Dec, comments, mentions and notifications (locally, before the deployment)
 
