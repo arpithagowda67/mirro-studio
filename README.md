@@ -32,9 +32,10 @@ As of 26 December 2026:
 | Status | What | Where |
 |---|---|---|
 | **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board), [comments, mentions and notifications](#comments-mentions-and-notifications) | Branch `feat/realtime-collaboration`, and the live demo |
+| **Implemented, not deployed yet** | [Voice notes](#voice-notes) and the [AI critique](#ai-assistance-google-gemini) of a board | Not on the live demo yet |
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
-The public `main` branch holds a much earlier version, without the canvas, collaboration or AI.
+The `main` branch holds the complete project. The live demo is deployed from `feat/realtime-collaboration`.
 
 ## Test instructions for evaluators
 
@@ -102,7 +103,7 @@ Mirro keeps this in one place. People edit the same board at the same time, and 
 
 ## Features
 
-Everything in this section is implemented. All of it, including [version history and restore](#version-history), is live on https://mirro-studio.onrender.com.
+Everything in this section is implemented. All of it, including [version history and restore](#version-history), is live on https://mirro-studio.onrender.com, except [voice notes](#voice-notes) and the AI critique, which are not deployed yet.
 
 ### Whiteboard
 
@@ -152,8 +153,19 @@ Everything in this section is implemented. All of it, including [version history
 | Group notes | Sorts 2 to 100 selected sticky notes into titled frames by theme | Editors and owners |
 | Text to diagram | Turns a description into shapes, arrows and labels | Editors and owners |
 | Board summary | Summary, themes, decisions and action items, which can be added to the board | Commenters too; adding it to the board needs an editor |
+| Critique (not deployed yet) | Points out unclear ideas, gaps, contradictions, risks, overlaps, suggestions and open questions | Commenters too |
 
-Every result is a proposal. Nothing on the board changes until someone applies it. Applying it is one undo step, and any editor can take it back later.
+A critique never changes the board. You tick the points you agree with, and only those become ordinary comments, in your name and on the note they are about. A point is added only once, even if two people approve it. These comments notify nobody, because they mention nobody.
+
+Every other result is a proposal. Nothing on the board changes until someone applies it. Applying it is one undo step, and any editor can take it back later.
+
+### Voice notes
+
+- The microphone button in the toolbar opens a panel for people who can edit the board
+- Speak, stop, correct the text, then create one note, or one note per line. Nothing reaches the board before that
+- The notes are an ordinary edit: everyone sees them live, and one undo takes them back
+- Speech is recognised **on your own device**. Neither Mirro nor Gemini receives a recording
+- **Browsers:** needs current Google Chrome on a computer, which downloads each language once. Edge only offers online recognition, which Mirro does not use. There, and in browsers without on-device recognition, the panel says so, and you can type or paste the notes instead
 
 ### Evaluation API
 
@@ -186,6 +198,7 @@ The page now connects, loads its details and prepares the board at the same time
 | Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
 | Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
 | Opening large boards | A board with 2,000 objects usually opens in less than the 2 seconds we aim for, but **this is not guaranteed**: one of seven measured first visits took 3.05 s. See [Opening a board](#opening-a-board) |
+| Voice notes | Only where the browser recognises speech on the device (Chrome on a computer). Not yet tested with a real microphone, so the accuracy is unknown. Phones: the panel fits, but recognition is not expected to work |
 | Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning was slow (about 7 frames per second in the last measurement) |
 | Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
 | Scale | One server process holds the live connections. Running several permanently is not supported |
@@ -407,7 +420,7 @@ The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No t
 | `npm run typecheck` | Types in all workspaces | no |
 | `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
 
-In the last full run (26 December 2026, locally on Windows) all 716 tests passed with Node 24.24.0: 415 server, 177 web, 94 board and 30 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Run the workspaces one after another, with little else open.
+In the last full run (26 December 2026, locally on Windows) all 746 tests passed with Node 24.24.0: 418 server, 194 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
 
 With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
@@ -419,13 +432,14 @@ This log covers the AI inside Mirro: what it does, how it is controlled, and wha
 
 ### Model and features
 
-All three features use **Google Gemini**, model `gemini-3.5-flash-lite`, through the `@google/genai` SDK. One job is one request. There are no automatic retries and no second model.
+All four features use **Google Gemini**, model `gemini-3.5-flash-lite`, through the `@google/genai` SDK. One job is one request. There are no automatic retries and no second model.
 
 | Feature | Sent to Gemini | What comes back |
 |---|---|---|
 | Group sticky notes | The text of 2 to 100 selected notes | Groups with titles. Mirro builds the frames and places the notes |
 | Text to diagram | A description of at most 2,000 characters | Steps and connections, at most 30 shapes. Mirro computes the layout |
 | Board summary | The text on the board, up to the input limit | Summary, themes, decisions and action items |
+| Critique | The text on the board, up to the input limit. No names of people | An overview and up to 12 points. Points about notes that don't exist lose that link |
 
 ### People stay in control
 
@@ -441,7 +455,7 @@ All three features use **Google Gemini**, model `gemini-3.5-flash-lite`, through
 
 ### Tests with the real Gemini
 
-Six requests in total, made by hand on 25 December 2026, with made-up content on small test boards. None failed or was repeated.
+Six requests for the first three features, made by hand on 25 December 2026, with made-up content on small test boards. None failed or was repeated.
 
 | Feature | Local run | Answer time | Tokens in / out | Live run on Render | Answer time |
 |---|---|---|---|---|---|
@@ -449,7 +463,9 @@ Six requests in total, made by hand on 25 December 2026, with made-up content on
 | Text to diagram | 7 shapes and 7 arrows, correct process. One "No" label was drawn at the wrong arrow; **fixed afterwards** | 4.6 s | 259 / 459 | Worked | 3.2 s |
 | Board summary | The one decision and all 3 action items | 1.2 s | 338 / 210 | Worked, but **missed one action item** that had no owner | 1.4 s |
 
-In both runs, applying, editing and undoing the results worked. **Not tested with the real Gemini:** large or messy boards, other languages, many people asking at once, and how much answers vary.
+In both runs, applying, editing and undoing the results worked. The critique got one real request on 26 December 2026, from a local script with 8 made-up notes: after 3.6 s it named the contradicting launch dates, the duplicate, the unclear note and one risk that were in them. It was not tried live or on the screen with the real Gemini.
+
+**Not tested with the real Gemini:** large or messy boards, other languages, many people asking at once, and how much answers vary.
 
 ### Tests without Gemini
 

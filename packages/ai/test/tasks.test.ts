@@ -115,3 +115,49 @@ it("removes characters that the database can't store", () => {
   const odd = board(object("a", { text: "one\0" }), object("b", { text: "two \ud83d" }));
   expect(JSON.stringify(buildJob({ type: "CLUSTER", noteIds: ["a", "b"] }, odd, 1000))).not.toMatch(/\\u0000|\\ud83d/);
 });
+
+const plans = board(
+  object("a", { text: "Launch in March" }), object("b", { text: "Launch in June", x: 300 }), object("c", { text: "Cheaper shipping", x: 600 }), object("blank", { text: " ", x: 900 }),
+);
+const critiqueTask = () => openTask("CRITIQUE", stored(buildJob({ type: "CRITIQUE" }, plans, 1000)));
+const point = (kind: string, text: string, refs: string[] = []) => ({ kind, text, refs });
+
+it("turns a critique into points about real objects, with nothing that could change the board", () => {
+  const task = critiqueTask();
+  expect(JSON.parse(task.request.data).items).toEqual([
+    { ref: "n1", kind: "sticky", text: "Launch in March" }, { ref: "n2", kind: "sticky", text: "Launch in June" }, { ref: "n3", kind: "sticky", text: "Cheaper shipping" },
+  ]);
+  const result = task.finish(JSON.stringify({
+    overview: " A plan  with two dates. ",
+    points: [
+      point("contradiction", "Two launch dates. Agree on one.", ["n1", "n2", "n2", "n9"]),
+      point("contradiction", "Contradicts nothing", ["n1", "n77"]),
+      point("question", "Who pays for shipping?", ["n3"]),
+      point("question", "Who pays for shipping?", ["n3"]),
+      point("missing", "Nobody has thought about returns.", ["n42"]),
+      point("risk", "  "),
+    ],
+  }));
+  expect(result).toEqual({
+    overview: "A plan with two dates.",
+    points: [
+      { kind: "contradiction", text: "Two launch dates. Agree on one.", objects: [{ id: "a", text: "Launch in March" }, { id: "b", text: "Launch in June" }] },
+      { kind: "question", text: "Who pays for shipping?", objects: [{ id: "c", text: "Cheaper shipping" }] },
+      { kind: "missing", text: "Nobody has thought about returns.", objects: [] },
+    ],
+    read: 3, total: 3,
+  });
+  const many = task.finish(JSON.stringify({ overview: "O", points: Array.from({ length: 40 }, (_, i) => point("risk", `Risk ${i}`)) })) as JobResults["CRITIQUE"];
+  expect(many.points).toHaveLength(12);
+  expect(task.finish('{"overview":"Fine as it is.","points":[]}')).toMatchObject({ points: [] });
+});
+
+it.each(["", "Looks good!", "null", "{}", '{"overview":"","points":[]}', '{"overview":"O"}', '{"overview":"O","points":[{"kind":"praise","text":"T","refs":[]}]}', '{"overview":"O","points":[{"kind":"risk","text":"T"}]}'])(
+  "refuses the critique %j",
+  (answer) => expect(() => critiqueTask().finish(answer)).toThrow(/Nothing was changed/),
+);
+
+it("critiques only boards with text, and no more of it than allowed", () => {
+  expect(() => buildJob({ type: "CRITIQUE" }, board(object("a", { text: "" })), 1000)).toThrow(/no text on this board to critique/);
+  expect(buildJob({ type: "CRITIQUE" }, plans, 30)).toMatchObject({ items: { length: 2 }, total: 3 });
+});

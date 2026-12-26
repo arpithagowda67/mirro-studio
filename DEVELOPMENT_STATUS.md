@@ -108,6 +108,7 @@ The tables for comments, mentions and notifications have existed since the first
 - [ ] 5. Snapshots (done, see below), version history (done, live since 25 Dec, `8c2bbb1`), offline storage, permanent removal of deleted objects
 - [x] 6. Comments, mentions, notifications: live since 26 Dec (`414f7f6`)
 - [x] 7. AI facilitator: live since 25 Dec (`57ba3a5`)
+- [x] Bonus: voice notes and AI critique: built and tested locally on 26 Dec, **not deployed**
 - [ ] 8. Wider tests, 2,000-object performance (opening live: median 1.71 s, not guaranteed; panning is still slow; the evaluation API is done, see below)
 - [ ] 9. Docs, final regression, walkthrough practice
 - [x] 10. Deployment: live on Render Free and Neon Free since 25 Dec. Later phases still have to be deployed
@@ -334,6 +335,47 @@ Local checks before the deployment:
   "today"). The cursor was put back only at the next screen refresh. Now it is put back before the next key can arrive. In a browser check that
   types as fast as possible, the old version failed 14 of 20 times and the fixed one never. That check is not part of this repository,
   because the tests here run without a browser.
+
+## Voice notes (`apps/web/src/canvas/voice.ts`, `VoicePanel.tsx`): built on 26 Dec, not deployed
+
+- One of the contest's optional bonus features ("voice stickies"). Browser only: no server, database or package change.
+- **On the device only:** `processLocally` is always set. Where the browser can't do that, there is no recording, because browsers would
+  otherwise send it to their maker. Chrome 159 offers English, Hindi, Spanish, French and German this way; Edge 159 offers none.
+- `createVoice` turns speech into text and doesn't know the board. Each event replaces the text of the recording, so repeats add nothing.
+  Closing the panel switches the microphone off, removes the listeners and keeps the text until the board is left.
+- `addNotes` puts the checked text on the board with the store's `edit`, like any other edit: shared through Yjs, one undo step.
+- **Tests:** 14 new (`voice.test.ts`) with a stand-in for the browser's recognition; one of them with two people and a real server.
+- **In real browsers, locally:** Edge with the stand-in (record, correct, create, live for others, undo and redo, keys, blocked microphone,
+  phone size) and Edge as it is (explained as unsupported, typing works). In Chrome the English download took about 70 seconds, and
+  recording started and stopped with the real engine.
+- **Not verified:** real speech becoming text. No real microphone was used, and Chrome returned no words for computer-made speech fed in
+  as a fake microphone, with and without Mirro. Try it by hand before relying on it.
+
+## AI critique (`packages/ai/src/tasks.ts`, `apps/web/src/canvas/AiPanel.tsx`): built on 26 Dec, not deployed
+
+- The second optional bonus feature. The job type existed in the database since the first migration, so there is **no new migration**.
+- Runs through the same jobs, limits, model and key as the other AI features: one request, no retries. It reads the text on the board in
+  reading order up to `AI_MAX_INPUT_CHARS`, without names of people.
+- The result has no plan, so there is nothing that could be applied to the board. Links to notes that don't exist are dropped, and so are
+  contradictions and overlaps that name fewer than two notes.
+- Nothing is ticked at first. Approved points go through `POST /boards/:id/comments` one by one, so the server checks the role each time.
+  The ID of such a comment is made from job and point, and the database holds each ID once. So a point is stored once, even if two
+  people approve it at the same moment: the second gets a 409, and the panel shows the point as added.
+- Closing the panel doesn't stop a request that has been sent.
+- **Tests:** 10 in `packages/ai`, 3 in the server, 2 in the web app, and 6 checks in Edge with a scripted AI: approve, two people at once, untick, reload,
+  close early, empty board, malformed answer, failing AI, viewer, half-failed posting, phone size.
+- **Regression with both bonus features:** 746 automated tests passed (server 418, web 194, shared document 94, AI 40), types and build OK,
+  and 99 browser checks in Edge on a local server: sign-up and roles, comments, history, live editing, frames, AI, import and more.
+- **A rare test failure, fixed:** `six-users.test.ts` (round 1) failed once. Its script could try to delete a note that its maker had just
+  taken away with undo. That does nothing, and the maker's redo then rightly brings the note back. It was a mistake in the test, not in
+  the app: in 24 rounds all 88 real deletions held. The script now counts only real deletions, and a new test checks this very sequence.
+- **Three server tests that depended on timing, corrected on 26 Dec** (no change in the app). Two in `snapshots.test.ts`: one looked for exactly two
+  snapshots although there are three until the oldest is removed; the other let "the second transaction" fail, but the server may also be
+  saving snapshots of earlier tests' boards, so these tests now have their own server. One in `live-saving.test.ts` waited 20 s for a second
+  server on a random port; it now takes a free port and waits up to 45 s. Why it didn't start that time isn't known. Afterwards the
+  complete server suite passed twice (418 each).
+- **AI browser checks:** one of five timed out once while other checks ran at the same time; the group then passed three times alone.
+- **Real Gemini:** one request from a script with made-up notes, good answer after 3.6 s. Not tried on larger boards.
 
 ## Verified on 26 Dec, comments, mentions and notifications (locally, before the deployment)
 
@@ -675,6 +717,7 @@ Built on 25 Dec. The automated tests use scripted answers; each feature was also
 | Group notes | editors | One titled frame per theme, with the selected notes moved into it. Notes that fit nowhere stay |
 | Text to diagram | editors | Shapes, arrows and labels in a frame. Gemini names shapes and links; our code decides where they go |
 | Board summary | commenters too; adding it to the board: editors | Summary, themes, decisions and action items. Can be put on the board |
+| Critique | commenters too | Overview and up to 12 points. Ticked points become comments |
 
 - **Undo for everyone.** Ctrl+Z works for whoever applied it. Any other editor can use "Undo this AI change", also after a reload or
   on another device. The IDs of the added objects name the job (`ai-<job>-…`), and the plan holds where notes came from. It leaves
@@ -726,7 +769,7 @@ Two people who apply the same result at the same moment both add it. The limit p
 | GET `/boards/:id`, `/boards/:id/members` | viewer |
 | POST `/boards/:id/import` | editor |
 | GET `/boards/:id/ai/jobs`, `.../ai/jobs/:jobId` | viewer |
-| POST `/boards/:id/ai/jobs` (`{type: "CLUSTER", noteIds}`, `{type: "DIAGRAM", prompt}` or `{type: "SUMMARY"}`) | editor; for a summary commenter |
+| POST `/boards/:id/ai/jobs` (`{type: "CLUSTER", noteIds}`, `{type: "DIAGRAM", prompt}` `{type: "SUMMARY"}` or `{type: "CRITIQUE"}`) | editor; for a summary or critique commenter |
 | GET `/boards/:id/versions`, `.../versions/:versionId` | commenter |
 | POST `/boards/:id/versions` (`{id, name?}`), `.../versions/:versionId/restore` (`{restoreId}`) | editor |
 | DELETE `/boards/:id/versions/:versionId` (only those saved by hand) | owner |

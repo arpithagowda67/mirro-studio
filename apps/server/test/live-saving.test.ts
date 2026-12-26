@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -11,6 +12,17 @@ beforeAll(async () => {
   api = await startApi();
 });
 afterAll(() => api.stop());
+
+/** A port that nothing else uses. */
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
 
 describe("saved means saved", () => {
   it("confirms an edit, and shows it to others, only after the transaction has committed", async () => {
@@ -114,9 +126,9 @@ describe("restarts and lost connections", () => {
     expect(Object.keys(await boardInDatabase(api, t.boardId))).toHaveLength(200);
   });
 
-  it("keeps what it confirmed when the server process is killed", { timeout: 30_000 }, async () => {
+  it("keeps what it confirmed when the server process is killed", { timeout: 60_000 }, async () => {
     const t = await setupBoard(api);
-    const port = 20_000 + Math.floor(Math.random() * 20_000);
+    const port = await freePort();
     const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       env: { ...process.env, DATABASE_URL: testUrl, JWT_SECRET: testSecret, PORT: String(port) },
@@ -124,7 +136,7 @@ describe("restarts and lost connections", () => {
     });
     try {
       const url = `http://localhost:${port}`;
-      await expect.poll(() => fetch(`${url}/api/health`).then((res) => res.status, () => 0), { timeout: 20_000 }).toBe(200);
+      await expect.poll(() => fetch(`${url}/api/health`).then((res) => res.status, () => 0), { timeout: 45_000 }).toBe(200);
       const asha = await connected({ url }, t.boardId, t.editor);
       asha.edit({ n: note("n") });
       asha.type("n", "confirmed");

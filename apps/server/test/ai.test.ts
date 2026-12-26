@@ -83,7 +83,7 @@ it("refuses requests with nothing to work on, without asking Gemini or counting 
   const ask = (body: unknown) => api.call("POST", `/boards/${boardId}/ai/jobs`, owner.token, body);
   expect(await ask({ type: "SUMMARY" })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/no text on this board/) } });
   expect(await ask({ type: "CLUSTER", noteIds: ["x", "y"] })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/at least two/) } });
-  for (const body of [{}, { type: "CRITIQUE" }, { type: "DIAGRAM", prompt: " " }, { type: "DIAGRAM", prompt: "x".repeat(2001) }, { type: "CLUSTER", noteIds: Array(101).fill("a") }]) {
+  for (const body of [{}, { type: "POEM" }, { type: "DIAGRAM", prompt: " " }, { type: "DIAGRAM", prompt: "x".repeat(2001) }, { type: "CLUSTER", noteIds: Array(101).fill("a") }]) {
     expect((await ask(body)).status).toBe(400);
   }
   expect(asked).toHaveLength(0);
@@ -212,4 +212,39 @@ it("lets separate workers take the jobs, each exactly once, and keeps to the lim
   } finally {
     await Promise.all(workers.map((w) => w.stop()));
   }
+});
+
+const CRITIQUE = { type: "CRITIQUE" };
+const POINTS = JSON.stringify({ overview: "Two problems.", points: [{ kind: "risk", text: "Users leave.", refs: ["n1"] }, { kind: "question", text: "Since when?", refs: [] }] });
+
+it("critiques a board with one request, and changes neither objects nor comments", async () => {
+  const { ask, finished, commenter, viewer, outsider, boardId } = await setup();
+  model = async () => POINTS;
+  expect((await ask(viewer, CRITIQUE)).status).toBe(403);
+  expect((await ask(outsider, CRITIQUE)).status).toBe(404);
+  expect(asked).toHaveLength(0);
+  const before = await boardInDatabase(api, boardId);
+  const { status, body } = await ask(commenter, CRITIQUE);
+  expect(status).toBe(202);
+  expect(await finished(body.job.id)).toMatchObject({
+    type: "CRITIQUE", status: "COMPLETED",
+    result: { overview: "Two problems.", points: [{ kind: "risk", objects: [{ id: "a", text: "Login fails" }] }, { kind: "question", objects: [] }], read: 2, total: 2 },
+  });
+  expect(asked).toHaveLength(1);
+  // The text of the board, and nobody's name or address.
+  expect(JSON.parse(asked[0]!.data)).toEqual({ items: [{ ref: "n1", kind: "sticky", text: "Login fails" }, { ref: "n2", kind: "sticky", text: "Slow page" }] });
+  expect(await boardInDatabase(api, boardId)).toEqual(before);
+  expect(await api.db.comment.count({ where: { boardId } })).toBe(0);
+  expect(await api.db.notification.count({ where: { boardId } })).toBe(0);
+});
+
+it.each([
+  ["a malformed answer", async () => '{"overview":"O","points":"none"}', /Nothing was changed/],
+  ["a failing service", async () => Promise.reject(new AiError("busy", "The AI is busy.")), /AI is busy/],
+])("reports a critique that ends with %s, without trying again", async (_name, answer, message) => {
+  const { ask, finished, editor } = await setup();
+  model = answer as typeof model;
+  const { body } = await ask(editor, CRITIQUE);
+  expect(await finished(body.job.id)).toMatchObject({ status: "FAILED", result: null, error: expect.stringMatching(message) });
+  expect(asked).toHaveLength(1);
 });

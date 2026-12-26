@@ -196,7 +196,8 @@ describe("while people work", () => {
       }),
     ]);
     expect(confirmed).toHaveLength(400);
-    expect(await countSnapshots()).toBe(2);
+    // There are three for a moment, until the oldest is removed.
+    await expect.poll(countSnapshots).toBe(2);
     const stored = await boardInDatabase(api, t.boardId);
     expect(Object.keys(stored).sort()).toEqual([...confirmed].sort());
     for (const tab of tabs) await tab.shows(stored);
@@ -205,13 +206,15 @@ describe("while people work", () => {
   });
 
   it("edits that arrive in the middle of one are saved without waiting for it, and aren't taken for part of it", async () => {
-    const [asha, vik] = await Promise.all([connected(api, t.boardId, t.editor), connected(api, t.boardId, t.viewer)]);
+    // A server of its own, because others may be making snapshots of the boards of earlier tests.
+    const server = await restarted();
+    const [asha, vik] = await Promise.all([connected(server, t.boardId, t.editor), connected(server, t.boardId, t.viewer)]);
     await editMany(asha, EVERY - 1);
     // Holds the transaction of the snapshot, which is the second one from here.
-    const real = api.db.$transaction.bind(api.db) as (...args: unknown[]) => Promise<unknown>;
+    const real = server.db.$transaction.bind(server.db) as (...args: unknown[]) => Promise<unknown>;
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const spy = vi.spyOn(api.db, "$transaction");
+    const spy = vi.spyOn(server.db, "$transaction");
     spy.mockImplementationOnce(real as never).mockImplementationOnce((async (...args: unknown[]) => {
       await held;
       return real(...args);
@@ -219,7 +222,7 @@ describe("while people work", () => {
     asha.edit({ n0: { color: "pink" } });
     await expect.poll(() => spy.mock.calls.length).toBe(2);
     asha.edit({ during: note("during") });
-    const { status, body } = await api.call("POST", `/boards/${t.boardId}/objects`, t.owner.token, { type: "rect" });
+    const { status, body } = await server.call("POST", `/boards/${t.boardId}/objects`, t.owner.token, { type: "rect" });
     expect(status).toBe(201);
     await asha.allSaved();
     await expect.poll(() => Object.keys(vik.objects)).toEqual(expect.arrayContaining(["during", body.id]));
@@ -289,9 +292,9 @@ describe("while people work", () => {
 describe("when the database fails", () => {
   type Transaction = (...args: unknown[]) => Promise<unknown>;
   /** Lets the edit through that makes a snapshot due, and then fails `count` transactions. */
-  function failAfterEdit(count: number, when: "before" | "during" | "after") {
-    const real = api.db.$transaction.bind(api.db) as Transaction;
-    const spy = vi.spyOn(api.db, "$transaction").mockImplementationOnce(real as never);
+  function failAfterEdit(server: TestApi, count: number, when: "before" | "during" | "after") {
+    const real = server.db.$transaction.bind(server.db) as Transaction;
+    const spy = vi.spyOn(server.db, "$transaction").mockImplementationOnce(real as never);
     for (let i = 0; i < count; i++) {
       spy.mockImplementationOnce((async (work: unknown, options: unknown) => {
         if (when === "after") await real(work, options);
@@ -309,9 +312,11 @@ describe("when the database fails", () => {
   }
 
   it.each(["before", "during", "after"] as const)("%s the snapshot is stored: nobody notices, and nothing is lost", async (when) => {
-    const [asha, vik] = await Promise.all([connected(api, t.boardId, t.editor), connected(api, t.boardId, t.viewer)]);
+    // A server of its own, because others may be making snapshots of the boards of earlier tests.
+    const server = await restarted();
+    const [asha, vik] = await Promise.all([connected(server, t.boardId, t.editor), connected(server, t.boardId, t.viewer)]);
     await editMany(asha, EVERY - 1);
-    const spy = failAfterEdit(1, when);
+    const spy = failAfterEdit(server, 1, when);
     asha.edit({ n0: { color: "pink" } });
     await expect.poll(() => spy.mock.calls.length).toBe(2);
     asha.edit({ n0: { color: "green" } });

@@ -2,6 +2,7 @@ import {
   Circle,
   Frame,
   Hand,
+  Mic,
   MousePointer2,
   MoveUpRight,
   Redo2,
@@ -27,7 +28,7 @@ const tools: { tool: Tool; label: string; shortcut: string; icon: LucideIcon }[]
 
 interface ToolButtonProps {
   label: string;
-  shortcut: string;
+  shortcut?: string;
   icon: LucideIcon;
   active?: boolean;
   disabled?: boolean;
@@ -39,11 +40,11 @@ function ToolButton({ label, shortcut, icon: Icon, active, disabled, onClick }: 
     <button
       type="button"
       aria-label={label}
-      title={`${label} (${shortcut})`}
+      title={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`grid size-9 shrink-0 place-items-center rounded-lg transition-colors disabled:opacity-30 sm:size-10 ${active ? "bg-navy text-white" : "enabled:hover:bg-paper"}`}
+      className={`grid size-9 shrink-0 place-items-center rounded-lg transition-colors disabled:opacity-30 sm:size-10 sm:[@media(max-height:780px)]:size-8 ${active ? "bg-navy text-white" : "enabled:hover:bg-paper"}`}
     >
       <Icon size={20} aria-hidden />
     </button>
@@ -51,7 +52,7 @@ function ToolButton({ label, shortcut, icon: Icon, active, disabled, onClick }: 
 }
 
 /** Along the bottom on phones, down the left side on wider screens. */
-export function Toolbar() {
+export function Toolbar({ voiceOpen, onVoice }: { voiceOpen: boolean; onVoice(): void }) {
   const actions = useCanvasStore().getState();
   const tool = useCanvas((s) => s.tool);
   const canUndo = useCanvas((s) => s.canUndo);
@@ -65,6 +66,7 @@ export function Toolbar() {
       {tools.map((item) => (
         <ToolButton key={item.tool} {...item} active={tool === item.tool} onClick={() => actions.setTool(item.tool)} />
       ))}
+      <ToolButton label="Voice notes" icon={Mic} active={voiceOpen} onClick={onVoice} />
       <span className="mx-1 h-6 w-px shrink-0 bg-line sm:mx-0 sm:my-1 sm:h-px sm:w-6" />
       <ToolButton label="Undo" shortcut="Ctrl+Z" icon={Undo2} disabled={!canUndo} onClick={actions.undo} />
       <ToolButton label="Redo" shortcut="Ctrl+Shift+Z" icon={Redo2} disabled={!canRedo} onClick={actions.redo} />

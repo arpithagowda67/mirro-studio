@@ -290,7 +290,7 @@ erDiagram
 | `AiJob` | AI requests, progress and proposals |
 | `AiUsage` | Accepted AI requests, for the limits. It has no relations, so deleting a board or account doesn't give requests back |
 
-`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out. The same goes for `Comment.parentId`, `Comment.resolvedAt`, the notification type `REPLY` and the job type `CRITIQUE`.
+`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out. The same goes for `Comment.parentId`, `Comment.resolvedAt` and the notification type `REPLY`.
 
 | Migration | Adds |
 |---|---|

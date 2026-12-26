@@ -22,6 +22,8 @@ import { CanvasContext, createCanvasStore, useCanvas, useCanvasStore } from "./s
 import { Toolbar } from "./Toolbar.tsx";
 import { useGestures } from "./useGestures.ts";
 import { useShortcuts } from "./useShortcuts.ts";
+import { createVoice } from "./voice.ts";
+import { VoicePanel } from "./VoicePanel.tsx";
 import { ZoomControls } from "./ZoomControls.tsx";
 
 const GRID = 24;
@@ -85,6 +87,9 @@ function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
   const readOnly = useStore(store, (s) => s.readOnly);
   const role = useStore(live.state, (s) => s.role);
   const [shownId, setShownId] = useState<string | null>(null);
+  // Kept here so that text which is not on the board yet outlives closing the panel.
+  const [voice] = useState(() => createVoice());
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const reader = canSeeHistory(role) ? role : null;
   const historyOpen = panels.open === "history" && reader !== null;
   const commentsOpen = panels.open === "comments";
@@ -126,7 +131,8 @@ function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
             <Surface />
             <EmptyHint />
             {!readOnly && <SelectionBar />}
-            {!readOnly && <Toolbar />}
+            {!readOnly && <Toolbar voiceOpen={voiceOpen} onVoice={() => setVoiceOpen(!voiceOpen)} />}
+            {!readOnly && voiceOpen && <VoicePanel voice={voice} onClose={() => setVoiceOpen(false)} />}
             <ZoomControls />
             <LiveStatus live={live} />
             {/* Next to the open panel, not under it. */}
@@ -158,7 +164,7 @@ function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
             onClose={() => panels.setOpen(null)}
           />
         ) : (
-          <AiAssistant boardId={boardId} role={role} />
+          <AiAssistant boardId={boardId} role={role} onShowComments={() => panels.setOpen("comments")} />
         )}
       </div>
     </CanvasContext>

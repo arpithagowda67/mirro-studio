@@ -96,10 +96,13 @@ it.each([1, 2, 3])("everyone doing everything at once ends with the same board (
         } else if (kind === 7 && who === 1 && gone.size < 2 && some) {
           // Asha deletes with a program of her own that has no undo.
           const program = await connected(api, boardId, users[1]!);
-          program.send(change(program, (doc) => writeChanges(doc, { [some]: null })));
-          await program.allSaved();
+          // Its maker may have undone adding it since. Then there is nothing to delete, and a redo may bring it back.
+          if (some in program.objects) {
+            program.send(change(program, (doc) => writeChanges(doc, { [some]: null })));
+            await program.allSaved();
+            gone.add(some);
+          }
           await program.disconnect();
-          gone.add(some);
         } else if (kind === 8 && who >= 3) {
           await person.goOffline();
           person.add("rect", roll(900));
@@ -153,6 +156,34 @@ it("a deletion beats five people's delayed edits, and only its author can take i
   olga.s().undo();
   const board = await converge();
   for (const i of others.keys()) expect(board[id]!.text).toContain(`[${i}]`);
+});
+
+it("a deletion counts against its maker's redo only if the object was there to delete", async () => {
+  const maker = six[0]!;
+  const removeByProgram = async (id: string) => {
+    const program = await connected(api, boardId, users[1]!);
+    const there = id in program.objects;
+    const edit = change(program, (doc) => writeChanges(doc, { [id]: null }));
+    if (there) {
+      program.send(edit);
+      await program.allSaved();
+    }
+    await program.disconnect();
+    return there;
+  };
+  const undone = maker.add();
+  await converge();
+  maker.s().undo();
+  await maker.allSaved();
+  expect(await removeByProgram(undone)).toBe(false);
+  maker.s().redo();
+  expect(await converge()).toHaveProperty(undone);
+
+  expect(await removeByProgram(undone)).toBe(true);
+  await converge();
+  while (maker.s().canUndo) maker.s().undo();
+  while (maker.s().canRedo) maker.s().redo();
+  expect(await converge()).not.toHaveProperty(undone);
 });
 
 it("nobody can act for one of the other five, and nobody is disturbed by the attempt", async () => {

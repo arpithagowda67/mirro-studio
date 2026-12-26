@@ -19,9 +19,10 @@ const newJob = z.discriminatedUnion("type", [
   z.object({ type: z.literal("CLUSTER"), noteIds: z.array(z.string().min(1).max(100)).min(2).max(MAX_NOTES) }),
   z.object({ type: z.literal("DIAGRAM"), prompt: text(2000) }),
   z.object({ type: z.literal("SUMMARY") }),
+  z.object({ type: z.literal("CRITIQUE") }),
 ]);
-/** What it takes to ask the AI. Commenters may, because a summary doesn't change the board by itself. */
-const NEEDED: Record<z.infer<typeof newJob>["type"], Role> = { CLUSTER: "EDITOR", DIAGRAM: "EDITOR", SUMMARY: "COMMENTER" };
+/** What it takes to ask the AI. Commenters may, because neither a summary nor a critique changes the board by itself. */
+const NEEDED: Record<z.infer<typeof newJob>["type"], Role> = { CLUSTER: "EDITOR", DIAGRAM: "EDITOR", SUMMARY: "COMMENTER", CRITIQUE: "COMMENTER" };
 
 const shown = { include: { user: { select: { name: true } } }, omit: { input: true } } as const;
 type ShownJob = Omit<AiJob, "input"> & { user: { name: string } | null };

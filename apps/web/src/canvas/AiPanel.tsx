@@ -1,19 +1,21 @@
-import { ChevronLeft, LayoutGrid, ScrollText, Sparkles, Workflow, X } from "lucide-react";
+import { ChevronLeft, LayoutGrid, MessageSquareWarning, ScrollText, Sparkles, Workflow, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
 import type { BoardPlan } from "@mirro/board";
 import { Button, ErrorNote, inputClass, Loading } from "../components/ui.tsx";
-import { api, errorMessage } from "../lib/api.ts";
-import type { Role } from "../lib/roles.ts";
+import { api, ApiError, errorMessage } from "../lib/api.ts";
+import { canComment, type Role } from "../lib/roles.ts";
 import {
-  applyJob, isActive, isPlanApplied, revertJob,
-  type AiJob, type ClusterResult, type DiagramResult, type NewAiJob, type SummaryResult,
+  applyJob, isActive, isPlanApplied, pointComment, pointCommentId, pointNames, revertJob,
+  type AiJob, type ClusterResult, type CritiqueResult, type DiagramResult, type NewAiJob, type SummaryResult,
 } from "./ai.ts";
+import { addComment, commentNews, listComments } from "./comments.ts";
 import { boundsOf, boundsOfAll } from "./geometry.ts";
 import { PALETTE } from "./palette.ts";
 import { useCanvas, useCanvasStore } from "./store.ts";
 
 const POLL_MS = 1500;
-const names: Record<AiJob["type"], string> = { CLUSTER: "Grouped notes", DIAGRAM: "Diagram", SUMMARY: "Board summary" };
+const names: Record<AiJob["type"], string> = { CLUSTER: "Grouped notes", DIAGRAM: "Diagram", SUMMARY: "Board summary", CRITIQUE: "Board critique" };
 
 /** The jobs of this board. Asks again and again while one is being worked on, and not otherwise. */
 function useJobs(boardId: string) {
@@ -56,10 +58,15 @@ function useJobs(boardId: string) {
   return { data, error, start, reload: load };
 }
 
+interface BoardInfo {
+  boardId: string;
+  role: Role | null;
+}
+
 /** Opens the AI panel beside the canvas, which stays usable meanwhile. */
-export function AiAssistant({ boardId, role }: { boardId: string; role: Role | null }) {
+export function AiAssistant({ onShowComments, ...board }: BoardInfo & { onShowComments(): void }) {
   const [open, setOpen] = useState(false);
-  if (open) return <AiPanel boardId={boardId} role={role} onClose={() => setOpen(false)} />;
+  if (open) return <AiPanel {...board} onShowComments={onShowComments} onClose={() => setOpen(false)} />;
   return (
     <button
       type="button"
@@ -71,7 +78,7 @@ export function AiAssistant({ boardId, role }: { boardId: string; role: Role | n
   );
 }
 
-function AiPanel({ boardId, role, onClose }: { boardId: string; role: Role | null; onClose(): void }) {
+function AiPanel({ boardId, role, onShowComments, onClose }: BoardInfo & { onShowComments(): void; onClose(): void }) {
   const { data, error, start, reload } = useJobs(boardId);
   const [shownId, setShownId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -129,7 +136,11 @@ function AiPanel({ boardId, role, onClose }: { boardId: string; role: Role | nul
           </div>
         )}
         {!data && !error && <Loading />}
-        {data && shown && <JobView job={shown} />}
+        {data && shown?.type === "CRITIQUE" && shown.result ? (
+          <Critique key={shown.id} jobId={shown.id} result={shown.result} boardId={boardId} role={role} onShowComments={onShowComments} />
+        ) : (
+          data && shown && <JobView job={shown} />
+        )}
         {data && !shown && (
           <>
             {!data.available && <p className="rounded-lg bg-paper px-3 py-2 text-sm text-muted">The AI features aren't set up on this server.</p>}
@@ -150,6 +161,14 @@ function AiPanel({ boardId, role, onClose }: { boardId: string; role: Role | nul
                 <p className="text-sm text-muted">Themes, decisions and action items from the text on the board.</p>
                 <Button disabled={busy} onClick={() => void ask({ type: "SUMMARY" })}>
                   Summarize
+                </Button>
+              </Feature>
+            )}
+            {canAsk && (
+              <Feature icon={<MessageSquareWarning size={16} aria-hidden />} title="Critique this board">
+                <p className="text-sm text-muted">Unclear ideas, gaps, contradictions, risks and overlaps. You choose what becomes a comment.</p>
+                <Button disabled={busy} onClick={() => void ask({ type: "CRITIQUE" })}>
+                  Critique this board
                 </Button>
               </Feature>
             )}
@@ -223,6 +242,7 @@ function JobView({ job }: { job: AiJob }) {
     );
   }
   if (job.status === "FAILED" || !job.result) return <ErrorNote>{job.error ?? "Something went wrong. Please try again."}</ErrorNote>;
+  if (job.type === "CRITIQUE") return null;
   return (
     <div className="space-y-4">
       <h3 className="font-semibold">{names[job.type]}</h3>
@@ -342,11 +362,7 @@ function Summary({ result }: { result: SummaryResult }) {
   );
   return (
     <div className="space-y-3">
-      {result.read < result.total && (
-        <p className="rounded-lg bg-paper px-3 py-2 text-sm">
-          The board has too much text for one request. This covers {result.read} of {result.total} objects with text.
-        </p>
-      )}
+      <Coverage {...result} />
       <p className="text-sm break-words">{result.summary}</p>
       {section("Themes", result.themes, "None found.")}
       {section("Decisions", result.decisions, "The board states none.")}
@@ -364,6 +380,107 @@ function Summary({ result }: { result: SummaryResult }) {
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+function Coverage({ read, total }: { read: number; total: number }) {
+  if (read >= total) return null;
+  return (
+    <p className="rounded-lg bg-paper px-3 py-2 text-sm">
+      The board has too much text for one request. This covers {read} of {total} objects with text.
+    </p>
+  );
+}
+
+/** Feedback to read. A point becomes a comment only if someone ticks it and then presses the button. */
+function Critique({ jobId, result, boardId, role, onShowComments }: BoardInfo & { jobId: string; result: CritiqueResult; onShowComments(): void }) {
+  const store = useCanvasStore();
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
+  const [posted, setPosted] = useState<ReadonlySet<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const mayComment = role !== null && canComment(role);
+
+  // What anyone has posted from here, now or before, so that it isn't offered again.
+  const news = useStore(commentNews);
+  useEffect(() => {
+    const stop = new AbortController();
+    void (async () => {
+      const there = new Set((await listComments(boardId, stop.signal)).map(({ id }) => id));
+      const ids = await Promise.all(result.points.map((_, i) => pointCommentId(jobId, i)));
+      if (!stop.signal.aborted) setPosted((now) => new Set([...now, ...ids.flatMap((id, i) => (there.has(id) ? [i] : []))]));
+    })().catch(() => {}); // Only a convenience: the server never stores the same point twice.
+    return () => stop.abort();
+  }, [boardId, jobId, result, news]);
+
+  const waiting = [...chosen].filter((i) => !posted.has(i)).sort((a, b) => a - b);
+  async function post() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      for (const i of waiting) {
+        try {
+          await addComment(boardId, await pointCommentId(jobId, i), pointComment(result.points[i]!, store.getState().objects));
+        } catch (err) {
+          // Somebody else has just added this point, so there is nothing left to do.
+          if (!(err instanceof ApiError && err.status === 409)) throw err;
+        }
+        setPosted((now) => new Set([...now, i]));
+      }
+    } catch (err) {
+      setProblem(`Not all comments were added. ${errorMessage(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function toggle(i: number) {
+    const next = new Set(chosen);
+    if (!next.delete(i)) next.add(i);
+    setChosen(next);
+  }
+
+  return (
+    <div className="space-y-3">
+      <h3 className="font-semibold">{names.CRITIQUE}</h3>
+      <Coverage {...result} />
+      <p className="text-sm break-words">{result.overview}</p>
+      {result.points.length === 0 ? (
+        <p className="text-sm text-muted">The AI has no remarks on this board.</p>
+      ) : (
+        mayComment && <p className="text-sm text-muted">Tick what you want to add as comments. Nothing on the board changes.</p>
+      )}
+      <ul className="space-y-2">
+        {result.points.map((point, i) => (
+          <li key={i}>
+            <label className="flex gap-2 rounded-lg border border-line p-3 text-sm has-checked:border-navy">
+              {mayComment && !posted.has(i) && (
+                <input type="checkbox" checked={chosen.has(i)} disabled={busy} onChange={() => toggle(i)} className="mt-0.5 size-4 shrink-0 accent-navy" />
+              )}
+              <span className="min-w-0 break-words">
+                <span className="font-semibold">{pointNames[point.kind]}</span>
+                {posted.has(i) && <span className="text-xs text-muted"> · Added as a comment</span>}
+                <span className="block">{point.text}</span>
+                {point.objects.length > 0 && <span className="mt-1 block text-xs text-muted">About: {point.objects.map(({ text }) => `“${text}”`).join(", ")}</span>}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {/* If only the answer got lost, the comment turns out to be there after all. */}
+      <ErrorNote>{waiting.length > 0 && problem}</ErrorNote>
+      <div className="flex flex-wrap gap-2">
+        {mayComment && result.points.length > posted.size && (
+          <Button busy={busy} disabled={waiting.length === 0} onClick={() => void post()}>
+            {waiting.length === 0 ? "Add as comments" : waiting.length === 1 ? "Add 1 comment" : `Add ${waiting.length} comments`}
+          </Button>
+        )}
+        {posted.size > 0 && (
+          <Button variant="secondary" onClick={onShowComments}>
+            Show comments
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
