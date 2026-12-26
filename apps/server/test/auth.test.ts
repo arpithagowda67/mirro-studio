@@ -88,6 +88,15 @@ describe("tokens", () => {
     expect((await api.call("GET", "/me", await sign(id, testSecret, "1h"))).status).toBe(200);
   });
 
+  it("end a sign-in after a day", async () => {
+    const { email, token } = await api.register();
+    const login = await api.call("POST", "/auth/login", undefined, { email, password: "correct horse" });
+    for (const each of [token, login.body.token as string]) {
+      const { iat, exp } = JSON.parse(Buffer.from(each.split(".")[1]!, "base64url").toString()) as { iat: number; exp: number };
+      expect(exp - iat).toBe(24 * 60 * 60);
+    }
+  });
+
   it("stops working when the user is deleted", async () => {
     const user = await api.register();
     await api.db.user.delete({ where: { id: user.id } });

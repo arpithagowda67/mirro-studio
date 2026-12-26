@@ -1,15 +1,16 @@
-import { CircleAlert, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, Eye, EyeOff, LoaderCircle, X } from "lucide-react";
 import {
   useEffect,
   useId,
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
 } from "react";
 
 const variants = {
-  primary: "bg-navy text-white hover:bg-navy-soft",
+  primary: "bg-brand text-white hover:bg-brand-deep",
   secondary: "border border-line bg-white hover:bg-paper",
   danger: "border border-red-200 bg-white text-red-700 hover:bg-red-50",
 };
@@ -24,7 +25,7 @@ export function Button({ variant = "primary", busy, disabled, className = "", ch
     <button
       type="button"
       disabled={disabled || busy}
-      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-60 ${variants[variant]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-60 ${variants[variant]} ${className}`}
       {...rest}
     >
       {busy && <LoaderCircle size={16} className="animate-spin" aria-hidden />}
@@ -34,21 +35,42 @@ export function Button({ variant = "primary", busy, disabled, className = "", ch
 }
 
 export const inputClass =
-  "w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-navy focus:ring-2 focus:ring-navy/15";
+  "w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:bg-paper disabled:text-muted";
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
   hint?: string;
 }
 
-export function Field({ label, hint, ...rest }: FieldProps) {
+export function Field({ label, hint, type, ...rest }: FieldProps) {
   const id = useId();
+  const [shown, setShown] = useState(false);
+  const isPassword = type === "password";
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
         {label}
       </label>
-      <input id={id} className={inputClass} aria-describedby={hint ? `${id}-hint` : undefined} {...rest} />
+      <div className="relative">
+        <input
+          id={id}
+          type={isPassword && shown ? "text" : type}
+          className={`${inputClass} ${isPassword ? "pr-11" : ""}`}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          {...rest}
+        />
+        {isPassword && (
+          <button
+            type="button"
+            aria-label={shown ? "Hide password" : "Show password"}
+            title={shown ? "Hide password" : "Show password"}
+            onClick={() => setShown(!shown)}
+            className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-lg text-muted hover:text-navy focus-visible:outline-2 focus-visible:outline-brand"
+          >
+            {shown ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+          </button>
+        )}
+      </div>
       {hint && (
         <p id={`${id}-hint`} className="mt-1 text-xs text-muted">
           {hint}

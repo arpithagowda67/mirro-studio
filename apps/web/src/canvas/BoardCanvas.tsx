@@ -297,9 +297,16 @@ function EmptyHint() {
   if (!empty) return null;
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center px-8 text-center">
-      <div>
-        <p className="font-medium">This board is empty</p>
-        <p className="mt-1 text-sm text-muted">
+      <div className="font-brand">
+        <svg viewBox="0 0 190 110" className="mx-auto mb-5 w-48" aria-hidden>
+          <path d="M6 26l64-11 9 61-64 11z" className="fill-rose" />
+          <path d="M112 10l64 11-9 61-64-11z" className="fill-mint" />
+          <path d="M60 22h68v54l-15 15H60z" className="fill-sun" />
+          <path d="M128 76h-15v15z" className="fill-black/20" />
+          <path d="M94 42v28M80 56h28" strokeWidth={6} strokeLinecap="round" className="stroke-navy" />
+        </svg>
+        <p className="text-xl font-bold">This board is empty</p>
+        <p className="mt-1 text-muted">
           {readOnly
             ? "What others add shows up here right away."
             : "Pick a tool to start, or press N and click to add a sticky note."}

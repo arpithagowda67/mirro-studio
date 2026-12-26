@@ -2,10 +2,11 @@ import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import type { PrismaClient, User } from "@mirro/db";
 
 const ALGORITHM = "HS256";
-const LIFETIME = "7d";
+/** After this everyone signs in again. */
+const LIFETIME = "24h";
 
 export interface TokenService {
-  issue(user: Pick<User, "id" | "tokenVersion">): Promise<string>;
+  issue(user: Pick<User, "id" | "tokenVersion">, lifetime?: string): Promise<string>;
   /** Returns the current user, or null if the token is invalid, expired or revoked. */
   authenticate(token: string): Promise<User | null>;
 }
@@ -16,12 +17,12 @@ export const expiryOf = (token: string) => (decodeJwt(token).exp ?? 0) * 1000;
 export function createTokenService(secret: string, db: PrismaClient): TokenService {
   const key = new TextEncoder().encode(secret);
   return {
-    issue: (user) =>
+    issue: (user, lifetime = LIFETIME) =>
       new SignJWT({ ver: user.tokenVersion })
         .setProtectedHeader({ alg: ALGORITHM })
         .setSubject(user.id)
         .setIssuedAt()
-        .setExpirationTime(LIFETIME)
+        .setExpirationTime(lifetime)
         .sign(key),
 
     async authenticate(token) {

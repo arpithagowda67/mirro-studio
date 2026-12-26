@@ -89,10 +89,10 @@ export function evalSessionRoute(db: PrismaClient, tokens: TokenService, limit: 
     });
     res.status(201).json({
       board_id: boardId,
-      owner_token: await tokens.issue(users.OWNER),
-      editor_token: await tokens.issue(users.EDITOR),
-      commenter_token: await tokens.issue(users.COMMENTER),
-      viewer_token: await tokens.issue(users.VIEWER),
+      owner_token: await tokens.issue(users.OWNER, "7d"),
+      editor_token: await tokens.issue(users.EDITOR, "7d"),
+      commenter_token: await tokens.issue(users.COMMENTER, "7d"),
+      viewer_token: await tokens.issue(users.VIEWER, "7d"),
     });
   });
   return router;

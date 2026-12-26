@@ -16,6 +16,17 @@ api.server.listen(config.PORT, () => {
   log.info({ port: config.PORT }, "API listening");
 });
 
+// Render's free plan puts an app to sleep after 15 minutes without visitors, and the next one waits half a
+// minute or sees an error. Render sets this address itself. The file doesn't need the database, which can sleep.
+const { RENDER_EXTERNAL_URL } = process.env;
+if (RENDER_EXTERNAL_URL) {
+  const visit = () =>
+    fetch(`${RENDER_EXTERNAL_URL}/favicon.svg`, { signal: AbortSignal.timeout(30_000) })
+      .then((res) => res.body?.cancel())
+      .catch((err: unknown) => log.warn({ err }, "Could not visit the app to keep it awake"));
+  setInterval(visit, 5 * 60_000).unref();
+}
+
 let stopping = false;
 async function shutdown() {
   if (stopping) return;

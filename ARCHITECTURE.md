@@ -479,7 +479,7 @@ An old tab doesn't understand `restored`, and its undo history would no longer f
 ### Signing in
 
 - Passwords are hashed with scrypt (N=16384, r=8, p=5) and a random salt.
-- Tokens are JWTs signed with HS256 and valid for 7 days. They hold the user's ID and `tokenVersion`, **not a role**.
+- Tokens are JWTs signed with HS256 and valid for 24 hours; those from the evaluation API for 7 days. When one ends, an open page signs out by itself and says why. They hold the user's ID and `tokenVersion`, **not a role**.
 - Every request reads the user from the database. A password change raises `tokenVersion`, which ends all other sign-ins.
 - An unknown email address takes as long as a wrong password, so the response time of a sign-in doesn't show whether an account exists. Registration does say when an address is already in use.
 - Sign-in, registration and password changes together are limited to 30 attempts per IP address in 15 minutes.

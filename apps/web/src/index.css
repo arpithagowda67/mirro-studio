@@ -1,9 +1,33 @@
 @import "tailwindcss";
 
+/* Only for the pages around the board. Text on the canvas keeps its font, because its size depends on it. */
+@font-face {
+  font-family: "Figtree";
+  src: url("/fonts/figtree-latin.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+/* Handwriting, only for the notes on the sign-in page. */
+@font-face {
+  font-family: "Kalam";
+  src: url("/fonts/kalam-latin.woff2") format("woff2");
+  font-display: swap;
+}
+
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-brand: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-hand: "Kalam", "Segoe Print", cursive;
   --color-navy: #14213d;
   --color-navy-soft: #24365e;
+  --color-brand: #2a41e8;
+  --color-brand-deep: #1c2fc0;
+  --color-brand-pale: #e8ebff;
+  --color-sun: #ffd84a;
+  --color-coral: #ff8f73;
+  --color-mint: #86e0b8;
+  --color-rose: #ffb3d1;
   --color-paper: #faf8f4;
   --color-line: #e5e2dc;
   --color-muted: #6b7080;
@@ -11,4 +35,113 @@
 
 body {
   @apply bg-paper text-navy antialiased;
+}
+
+/* The light, dotted ground of a board, for the sign-in page and the top of the dashboard. */
+.board-ground {
+  background: radial-gradient(rgb(42 65 232 / 0.2) 1.4px, transparent 1.4px) 0 0 / 26px 26px, linear-gradient(160deg, #f8f9ff, #eef1ff);
+}
+
+/* The whiteboard on the sign-in page. Its parts grow with the window: --u is one pixel on a 1440 x 810 screen. */
+.play {
+  --u: min(100vw / 700, 1px);
+}
+.play-note,
+.play-frame {
+  position: absolute;
+  left: calc(var(--x) * 1%);
+  top: calc(var(--y, 53) * 1%);
+}
+.play-note {
+  display: grid;
+  place-items: center;
+  width: calc(158 * var(--u));
+  height: calc(118 * var(--u));
+  margin: calc(-59 * var(--u)) calc(-79 * var(--u));
+  padding: calc(12 * var(--u));
+  border-radius: 3px 3px 26px 3px;
+  text-align: center;
+  font-size: calc(21 * var(--u));
+  line-height: 1.2;
+  rotate: var(--r);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.2), 0 14px 20px -8px rgb(20 33 61 / 0.35);
+  transition: left 0.9s, top 0.9s, rotate 0.9s, scale 0.2s, box-shadow 0.2s;
+  transition-timing-function: cubic-bezier(0.5, 0, 0.1, 1.25);
+  transition-delay: calc(var(--i) * 60ms), calc(var(--i) * 60ms), calc(var(--i) * 60ms), 0s, 0s;
+  animation: play-drop 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.2) calc(0.25s + var(--i) * 0.11s) backwards;
+}
+.play-note:hover {
+  scale: 1.05;
+}
+.play-note.is-dragged {
+  z-index: 30;
+  scale: 1.1;
+  cursor: grabbing;
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.2), 0 34px 30px -10px rgb(20 33 61 / 0.35);
+}
+.play-frame {
+  width: calc(206 * var(--u));
+  height: 60%;
+  translate: -50% -50%;
+  border: 2px solid rgb(42 65 232 / 0.35);
+  border-radius: 20px;
+  background: rgb(255 255 255 / 0.65);
+  transition: opacity 0.5s 0.3s, scale 0.5s 0.3s;
+}
+.play-frame span {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 4px;
+  font-weight: 700;
+  font-size: calc(18 * var(--u));
+  white-space: nowrap;
+}
+.play-card {
+  box-shadow: 0 0 0 1px rgb(20 33 61 / 0.08), 0 30px 60px -18px rgb(28 47 192 / 0.35);
+}
+.play-draw {
+  stroke-dasharray: 1;
+  animation: play-draw 1.5s cubic-bezier(0.6, 0, 0.2, 1) backwards;
+}
+.play-far,
+.play-near {
+  transition: transform 0.25s ease-out;
+}
+.play-far {
+  transform: translate(calc(var(--lean-x, 0) * -18px), calc(var(--lean-y, 0) * -18px));
+}
+.play-near {
+  transform: translate(calc(var(--lean-x, 0) * 34px), calc(var(--lean-y, 0) * 34px));
+}
+.play-asha { left: 28%; top: 64%; animation: play-asha 13s ease-in-out infinite; }
+.play-ravi { left: 71%; top: 40%; animation: play-ravi 11s ease-in-out infinite; }
+@keyframes play-drop {
+  from { opacity: 0; transform: translateY(-70px) scale(1.35); }
+}
+@keyframes play-draw {
+  from { stroke-dashoffset: 1; opacity: 0; }
+  8% { opacity: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes play-asha {
+  30% { left: 14%; top: 40%; }
+  62% { left: 24%; top: 26%; }
+}
+@keyframes play-ravi {
+  35% { left: 86%; top: 66%; }
+  70% { left: 78%; top: 60%; }
+}
+@media (min-width: 64rem) {
+  .play {
+    --u: min(100vw / 1440, 100dvh / 810);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play *, .play-draw, .play-far, .play-near {
+    animation: none;
+    transition: none;
+  }
 }

@@ -10,7 +10,7 @@ import { canEdit } from "../lib/roles.ts";
 import { useSession } from "../lib/session.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
-import type { Workspace } from "./HomePage.tsx";
+import { useWorkspaces, type Workspace } from "../lib/workspaces.ts";
 
 export function WorkspacePage() {
   const { workspaceId } = useParams();
@@ -38,8 +38,13 @@ export function WorkspacePage() {
   return (
     <div className="space-y-10">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="min-w-0 truncate text-3xl font-semibold tracking-tight">{workspace.name}</h1>
+        <h1 className="min-w-0 truncate text-3xl font-bold tracking-tight">{workspace.name}</h1>
         <div className="flex flex-wrap gap-2">
+          {canEdit(workspace.role) && (
+            <Button onClick={() => setDialog("board")}>
+              <Plus size={16} aria-hidden /> New board
+            </Button>
+          )}
           {isOwner && (
             <Button variant="secondary" onClick={() => setDialog("rename")}>
               <Pencil size={16} aria-hidden /> Rename
@@ -56,40 +61,33 @@ export function WorkspacePage() {
         </div>
       </div>
 
-      <section>
-        <div className="mb-4 flex items-center justify-between gap-4">
-          <h2 className="text-lg font-semibold">Boards</h2>
-          {canEdit(workspace.role) && (
-            <Button onClick={() => setDialog("board")}>
-              <Plus size={16} aria-hidden /> New board
-            </Button>
-          )}
-        </div>
-        <BoardList
-          workspaceId={workspace.id}
-          emptyText={canEdit(workspace.role) ? "No boards yet. Create the first one." : "No boards yet."}
-        />
-      </section>
+        <section>
+          <BoardList
+            title="Boards"
+            workspaceId={workspace.id}
+            emptyText={canEdit(workspace.role) ? "No boards yet. Click “New board” to make the first one." : "No boards yet."}
+            />
+        </section>
 
-      <section className="max-w-2xl rounded-2xl border border-line bg-white p-6">
-        <h2 className="mb-4 text-lg font-semibold">Members</h2>
-        <PeopleEditor
-          people={members.map((m) => ({ ...m, removeLabel: m.id === me.id ? undefined : "Remove" }))}
-          canManage={isOwner}
-          onAdd={async (email, role) => {
-            await api(`${path}/members`, "POST", { email, role });
-            reload();
-          }}
-          onChangeRole={async (person, role) => {
-            await api(`${path}/members/${person.id}`, "PATCH", { role });
-            reload();
-          }}
-          onRemove={async (person) => {
-            await api(`${path}/members/${person.id}`, "DELETE");
-            reload();
-          }}
-        />
-      </section>
+        <section className="max-w-3xl rounded-2xl border border-line bg-white p-6">
+          <h2 className="mb-4 text-lg font-semibold">Members</h2>
+          <PeopleEditor
+            people={members.map((m) => ({ ...m, removeLabel: m.id === me.id ? undefined : "Remove" }))}
+            canManage={isOwner}
+            onAdd={async (email, role) => {
+              await api(`${path}/members`, "POST", { email, role });
+              reload();
+            }}
+            onChangeRole={async (person, role) => {
+              await api(`${path}/members/${person.id}`, "PATCH", { role });
+              reload();
+            }}
+            onRemove={async (person) => {
+              await api(`${path}/members/${person.id}`, "DELETE");
+              reload();
+            }}
+          />
+        </section>
 
       {dialog === "board" && (
         <NameDialog
@@ -114,6 +112,7 @@ export function WorkspacePage() {
           onClose={() => setDialog(null)}
           onSave={async (name) => {
             await api(path, "PATCH", { name });
+            void useWorkspaces.getState().load();
             setDialog(null);
             reload();
           }}

@@ -71,7 +71,7 @@ export function AiAssistant({ onShowComments, ...board }: BoardInfo & { onShowCo
     <button
       type="button"
       onClick={() => setOpen(true)}
-      className="absolute top-16 right-3 flex items-center gap-2 rounded-xl bg-navy px-3 py-2 text-sm font-medium text-white shadow-md hover:bg-navy-soft sm:top-auto sm:right-auto sm:bottom-4 sm:left-4"
+      className="absolute top-16 right-3 flex items-center gap-2 rounded-xl bg-brand px-3 py-2 text-sm font-medium text-white shadow-md hover:bg-brand-deep sm:top-auto sm:right-auto sm:bottom-4 sm:left-4"
     >
       <Sparkles size={16} aria-hidden /> AI
     </button>
@@ -233,7 +233,7 @@ function JobView({ job }: { job: AiJob }) {
       <div className="space-y-2">
         <h3 className="font-semibold">{names[job.type]}</h3>
         <div role="progressbar" aria-label={names[job.type]} aria-valuenow={job.progress} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-paper">
-          <div className="h-full animate-pulse rounded-full bg-navy transition-[width] duration-700" style={{ width: `${Math.max(6, job.progress)}%` }} />
+          <div className="h-full animate-pulse rounded-full bg-brand transition-[width] duration-700" style={{ width: `${Math.max(6, job.progress)}%` }} />
         </div>
         <p role="status" className="text-sm text-muted">
           {step} You can keep working on the board.

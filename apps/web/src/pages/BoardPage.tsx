@@ -1,4 +1,4 @@
-import { History, MessageSquare, Pencil, Share2, Trash2 } from "lucide-react";
+import { ArrowLeft, History, MessageSquare, Pencil, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { CopyText } from "../canvas/BoardNotices.tsx";
@@ -83,11 +83,21 @@ export function BoardPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-4 border-b border-line bg-white px-4 py-2 sm:px-6">
-        <div className="min-w-0">
-          <h1 className="truncate text-lg font-semibold tracking-tight">{board.title}</h1>
-          <p className="truncate text-xs text-muted">
-            {board.workspace.name} · Your role: {roleLabel[board.role]}
-          </p>
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+          <Link
+            to="/"
+            aria-label="Dashboard"
+            title="Back to dashboard"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-line p-2 text-sm font-medium transition-colors hover:border-brand hover:bg-brand-pale hover:text-brand sm:px-3"
+          >
+            <ArrowLeft size={18} aria-hidden /> <span className="hidden md:inline">Dashboard</span>
+          </Link>
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-semibold tracking-tight">{board.title}</h1>
+            <p className="truncate text-xs text-muted">
+              {board.workspace.name} · Your role: {roleLabel[board.role]}
+            </p>
+          </div>
         </div>
         <div className="flex shrink-0 gap-2">
           <Button variant="secondary" className={compact} aria-label="Comments" aria-pressed={panel === "comments"} onClick={() => setPanel(panel === "comments" ? null : "comments")}>

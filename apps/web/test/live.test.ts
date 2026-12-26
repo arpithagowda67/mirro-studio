@@ -260,8 +260,9 @@ describe("changes of permission", () => {
   });
 
   it("never joins with someone else's sign-in", async () => {
-    await asha.goOffline();
+    // Before going offline, or trying again could begin just before this, rightly with asha's own sign-in.
     asha.token.value = null;
+    await asha.goOffline();
     asha.network.restore();
     await expect.poll(() => asha.status().ended).toBe("signedOut");
     expect(asha.network.connections).toBe(1);

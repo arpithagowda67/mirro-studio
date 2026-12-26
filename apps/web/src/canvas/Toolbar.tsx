@@ -44,7 +44,7 @@ function ToolButton({ label, shortcut, icon: Icon, active, disabled, onClick }: 
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`grid size-9 shrink-0 place-items-center rounded-lg transition-colors disabled:opacity-30 sm:size-10 sm:[@media(max-height:780px)]:size-8 ${active ? "bg-navy text-white" : "enabled:hover:bg-paper"}`}
+      className={`grid size-9 shrink-0 place-items-center rounded-lg transition-colors disabled:opacity-30 sm:size-10 sm:[@media(max-height:780px)]:size-8 ${active ? "bg-brand text-white" : "enabled:hover:bg-paper"}`}
     >
       <Icon size={20} aria-hidden />
     </button>

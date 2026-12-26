@@ -1,6 +1,7 @@
-import { PenTool } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type PointerEvent } from "react";
 import { Link, Navigate, useLocation } from "react-router";
+import { Logo } from "../components/Logo.tsx";
+import { MarkerArt, Playground } from "../components/Playground.tsx";
 import { Button, ErrorNote, Field } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { useSession, type User } from "../lib/session.ts";
@@ -8,7 +9,7 @@ import { useSubmit } from "../lib/useSubmit.ts";
 
 export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const isRegister = mode === "register";
-  const { token, signIn } = useSession();
+  const { token, signIn, expired } = useSession();
   const location = useLocation();
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const { busy, error, submit } = useSubmit();
@@ -33,15 +34,26 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   });
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-6 py-12">
-      <div className="w-full max-w-sm">
-        <p className="mb-8 flex items-center gap-2 font-semibold">
-          <PenTool size={22} aria-hidden /> Mirro Studio
+    <main onPointerMove={lean} className="relative flex min-h-dvh flex-col overflow-hidden board-ground font-brand text-navy">
+      <MarkerArt />
+      <div className="relative z-20 p-5 sm:px-8 sm:py-6">
+        <Logo />
+      </div>
+      <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col items-center px-5 pb-6 lg:justify-center lg:pb-28">
+        <p className="text-center text-[clamp(2.5rem,5.2vw,4.5rem)] leading-none font-extrabold tracking-tight text-balance">
+          Big ideas start{" "}
+          <span className="relative inline-block">
+            messy
+            <svg viewBox="0 0 200 20" preserveAspectRatio="none" className="absolute -bottom-3 left-0 h-4 w-full" aria-hidden>
+              <path pathLength={1} d="M4 12C40 2 60 18 100 9s60 6 96-1" fill="none" strokeWidth={7} strokeLinecap="round" className="play-draw stroke-sun [animation-delay:1s]" />
+            </svg>
+          </span>
         </p>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {isRegister ? "Create your account" : "Sign in"}
-        </h1>
-        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+        <p className="mt-6 max-w-xl text-center text-lg text-balance text-navy/75">Bring your team to one live board, and let the AI help you sort it all out.</p>
+        <div className="play-card pointer-events-auto mt-7 w-full max-w-sm rounded-3xl bg-white p-7">
+          <h1 className="text-2xl font-bold tracking-tight">{isRegister ? "Create your account" : "Sign in"}</h1>
+        {expired && <p role="status" className="mt-3 rounded-lg bg-brand-pale px-3 py-2 text-sm">Your session has ended. Please sign in again.</p>}
+        <form onSubmit={onSubmit} className="mt-5 space-y-4">
           {isRegister && <Field label="Name" autoComplete="name" maxLength={80} {...field("name")} />}
           <Field label="Email" type="email" autoComplete="email" {...field("email")} />
           <Field
@@ -57,17 +69,26 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
             {isRegister ? "Create account" : "Sign in"}
           </Button>
         </form>
-        <p className="mt-6 text-sm text-muted">
+        <p className="mt-5 text-sm text-muted">
           {isRegister ? "Already have an account? " : "New to Mirro? "}
           <Link
             to={isRegister ? "/login" : "/register"}
             state={location.state}
-            className="font-medium text-navy underline underline-offset-4"
+            className="font-semibold text-brand underline underline-offset-4"
           >
             {isRegister ? "Sign in" : "Create an account"}
           </Link>
         </p>
+        </div>
       </div>
+      <Playground />
     </main>
   );
+}
+
+/** The drawings follow a mouse a little, near ones more than far ones, which gives the page depth. */
+function lean({ currentTarget, pointerType, clientX, clientY }: PointerEvent<HTMLElement>) {
+  if (pointerType !== "mouse") return;
+  currentTarget.style.setProperty("--lean-x", String(clientX / innerWidth - 0.5));
+  currentTarget.style.setProperty("--lean-y", String(clientY / innerHeight - 0.5));
 }
