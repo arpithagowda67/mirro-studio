@@ -561,33 +561,49 @@ All automated tests use **scripted answers** or a stand-in for Google on the sam
 
 ## AI development contribution
 
-The project was planned and directed by the developer, who made product and technical decisions, reviewed implementation and test results, tested the application, identified issues, and approved changes and deployments. Claude Code assisted with coding, debugging, testing and documentation.
+I planned and directed this project and used Claude Code as an assistant for coding, debugging, testing and documentation. I set the requirements for each step, decided how the features should behave, and reviewed the results.
 
-### Where AI helped, and how the result was checked
+### What I did not leave to AI, and why
 
-| Part | AI's help | How it was checked |
-|---|---|---|
-| Shared document, undo and live connection | Code and tests | Tests with a real PostgreSQL and real WebSockets, including six simulated people who edit, undo, delete and disconnect at random. Afterwards every copy and the database must be the same |
-| Roles and security | Code and tests | Tests for every role, outsiders, forged edits and lowered roles; checked again on the live site with throwaway accounts |
-| AI features | Prompts, answer checks and layout | Scripted right, wrong and broken answers, then a few requests to the real Gemini, compared with the board by hand |
-| Deployment | Configuration | The proxy count for the rate limits was measured on the live site, not guessed |
-| Documentation | Drafts | Timings are measurements, and weak results are listed too |
+**How the work was done**
 
-### What the checks found
-
-| Problem | What was done |
+| My decision | Why |
 |---|---|
-| A generated diagram had its "No" label at the wrong arrow | Found with the real Gemini, then fixed in the layout code |
-| Letters typed right after choosing a name from the `@` list could land in the wrong place | Found on the live site, then fixed (`2da1d7b`) |
-| A summary by the real Gemini missed an action item without an owner | Not fixed. Listed under [Known limitations](#known-limitations), and one reason why people review every result |
-| A test with six people failed once | The test was wrong, not the app: it counted a deletion that never happened. The test was corrected and a new one covers that case |
+| **Work in phases.** I reviewed and approved each one before the next began | A mistake in the shared document would have spread into everything built on it |
+| **Separate reviews before important commits**, without changing any code | Passing tests don't prove that the code is right |
+| **Nothing went live before I had approved it** | People use the live site, so a person should be responsible for it |
 
-### Where AI is deliberately not used in the app
+**How the features behave**
 
-- **Permissions, merging, undo, saving and restoring** follow fixed rules in code. No model takes part in them.
-- **Placing objects:** Gemini only names groups, steps and connections. Ordinary code works out every position.
-- **Changing the board:** the AI code can't write to it. A person applies a proposal.
-- **Automated tests** never ask a model whether something is right.
+| My decision | Why |
+|---|---|
+| **Undo must never destroy someone else's work.** I rejected the first version, in which undoing a new note could delete what another person had just typed in it | Losing a teammate's work is worse than an undo that does less |
+| **A deliberate delete always wins**, even if a delayed edit arrives later | A deleted note that comes back by itself is confusing |
+| **The server must not trust the browser.** I didn't accept that a changed client could remove another person's deletion | Hiding a button is not security |
+| **Only the server's restore may bring back what others deleted** | Otherwise version history would be a way around the delete rule |
+| **Old boards in a browser are never uploaded without asking** | They may be private, and it is the user's choice |
+| **An edit counts as saved only once it is in the database** | "All changes saved" has to be true |
+| **Cursors and drags stay out of the saved document** | They matter only for a moment and would make every board grow |
+| **A frame takes along only what is completely inside it**, as one undo step | Things that merely touch the edge should not move by surprise |
+| **Changes that a restore replaced are kept** until the user dismisses them | Going back to an old version must not silently cost someone their work |
+| **Commenters and viewers can select an object, but not move it** | They need to point at what they are talking about |
+| **AI results are shown first and applied by a person** | AI can be wrong, and the board belongs to the team |
+| **A critique becomes a comment only if someone picks it**, and only once even if two people do | Otherwise the board fills up with remarks nobody asked for |
+| **Voice recordings are not sent to Gemini or another service**, and the text can be corrected first | A voice is personal, and recognition makes mistakes |
+
+**A problem I found by using the app:** a board shared by email appeared on the other person's dashboard only after a refresh. The dashboard now refreshes itself.
+
+### Where AI helped, and what I had checked
+
+- **Collaboration code and its tests:** checked with six simulated people editing, undoing and disconnecting at random.
+- **AI prompts and diagram layout:** tried with the real Gemini on made-up boards. That showed a "No" label at the wrong arrow, which was then fixed.
+- **Still imperfect:** one real summary missed an action item, so a person reviews every AI result before it reaches the board.
+
+### Where the app itself does not use AI
+
+- **Permissions, merging, undo, saving and restoring** follow fixed rules, because they must give the same result every time.
+- **Positions on the board:** Gemini names groups and steps, and ordinary code places them, so that shapes don't land on top of each other.
+- **Changing the board:** the AI only proposes. A person decides.
 
 ## Deployment
 
