@@ -31,10 +31,10 @@ As of 26 December 2026:
 
 | Status | What | Where |
 |---|---|---|
-| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board), [comments, mentions and notifications](#comments-mentions-and-notifications), [voice notes](#voice-notes), [AI critique](#ai-assistance-google-gemini) | Branch `feat/realtime-collaboration`, and the live demo |
+| **Implemented and deployed** | Whiteboard, real-time collaboration, workspaces and sharing, AI assistance, evaluation API, version history and restore, [faster opening of boards](#opening-a-board), [comments, mentions and notifications](#comments-mentions-and-notifications), [voice notes](#voice-notes), [AI critique](#ai-assistance-google-gemini) | Branch `main`, and the live demo |
 | **Not built** | Everything under [Future improvements](#future-improvements) | – |
 
-The `main` branch holds the complete project. The live demo is deployed from `feat/realtime-collaboration`.
+**Read and clone `main`**, the default branch. It holds the complete project. Render deploys from `feat/realtime-collaboration`, which is kept at the same commit.
 
 ## Test logins and instructions for evaluators
 
@@ -336,7 +336,36 @@ Diagrams and details are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Local setup
 
-Commands are for **Windows PowerShell**. Run them in the project's root folder.
+Run the commands in the project's root folder. For **macOS and Linux**, use the [short version](#macos-and-linux) below. The numbered steps are for **Windows PowerShell**.
+
+### macOS and Linux
+
+You need Node.js 24, Git and Docker, which runs PostgreSQL here. With a PostgreSQL of your own, create the databases `mirro_dev` and `mirro_test` there and change the addresses.
+
+```bash
+git clone https://github.com/arpithagowda67/mirro-studio.git
+cd mirro-studio
+npm ci
+npm run db:generate
+
+docker run -d --name mirro-db -p 5433:5432 -e POSTGRES_USER=mirro -e POSTGRES_PASSWORD=mirro -e POSTGRES_DB=mirro_dev postgres:18
+until docker exec mirro-db pg_isready -h localhost -U mirro -d mirro_dev; do sleep 1; done
+docker exec mirro-db createdb -U mirro mirro_test
+
+# .env: the example with this database and a new secret
+node -e '
+const fs = require("fs");
+const secret = require("crypto").randomBytes(48).toString("base64url");
+fs.writeFileSync(".env", fs.readFileSync(".env.example", "utf8")
+  .replaceAll("user:password@", "mirro:mirro@")
+  .replace(/^JWT_SECRET=.*$/m, "JWT_SECRET=" + secret));'
+
+npm run db:deploy
+DATABASE_URL=postgresql://mirro:mirro@localhost:5433/mirro_test npm run db:deploy
+npm run dev
+```
+
+Then open http://localhost:5173. `db:start` and `db:stop` are not needed. For the AI features, add `GEMINI_API_KEY` to `.env`. The project was developed on Windows; its CI runs the build and all tests on Linux.
 
 ### 1. Prerequisites
 
@@ -349,7 +378,7 @@ If PowerShell refuses to run `npm`, use `npm.cmd` instead.
 ### 2. Get the code and install
 
 ```powershell
-git clone --branch feat/realtime-collaboration https://github.com/arpithagowda67/mirro-studio.git
+git clone https://github.com/arpithagowda67/mirro-studio.git
 cd mirro-studio
 npm ci
 npm run db:generate
@@ -534,6 +563,32 @@ All automated tests use **scripted answers** or a stand-in for Google on the sam
 
 The project was planned and directed by the developer, who made product and technical decisions, reviewed implementation and test results, tested the application, identified issues, and approved changes and deployments. Claude Code assisted with coding, debugging, testing and documentation.
 
+### Where AI helped, and how the result was checked
+
+| Part | AI's help | How it was checked |
+|---|---|---|
+| Shared document, undo and live connection | Code and tests | Tests with a real PostgreSQL and real WebSockets, including six simulated people who edit, undo, delete and disconnect at random. Afterwards every copy and the database must be the same |
+| Roles and security | Code and tests | Tests for every role, outsiders, forged edits and lowered roles; checked again on the live site with throwaway accounts |
+| AI features | Prompts, answer checks and layout | Scripted right, wrong and broken answers, then a few requests to the real Gemini, compared with the board by hand |
+| Deployment | Configuration | The proxy count for the rate limits was measured on the live site, not guessed |
+| Documentation | Drafts | Timings are measurements, and weak results are listed too |
+
+### What the checks found
+
+| Problem | What was done |
+|---|---|
+| A generated diagram had its "No" label at the wrong arrow | Found with the real Gemini, then fixed in the layout code |
+| Letters typed right after choosing a name from the `@` list could land in the wrong place | Found on the live site, then fixed (`2da1d7b`) |
+| A summary by the real Gemini missed an action item without an owner | Not fixed. Listed under [Known limitations](#known-limitations), and one reason why people review every result |
+| A test with six people failed once | The test was wrong, not the app: it counted a deletion that never happened. The test was corrected and a new one covers that case |
+
+### Where AI is deliberately not used in the app
+
+- **Permissions, merging, undo, saving and restoring** follow fixed rules in code. No model takes part in them.
+- **Placing objects:** Gemini only names groups, steps and connections. Ordinary code works out every position.
+- **Changing the board:** the AI code can't write to it. A person applies a proposal.
+- **Automated tests** never ask a model whether something is right.
+
 ## Deployment
 
 The demo runs the branch `feat/realtime-collaboration` on two free services in Singapore.
@@ -548,7 +603,7 @@ To deploy your own copy:
 1. Create a Neon project and copy its **direct** connection string, the one without `-pooler`. Migrations need it.
 2. On Render, create a Blueprint from the repository. It reads `render.yaml`. Change the `branch` there if yours is different.
 3. Enter `DATABASE_URL` when Render asks for it. Render generates `JWT_SECRET` itself.
-4. For the AI features, add `GEMINI_API_KEY` and `AI_IN_API=true` on Render. They are not in `render.yaml`.
+4. Enter `GEMINI_API_KEY` too, or leave it empty to go without the AI features. `render.yaml` sets `AI_IN_API=true`, so no worker is needed.
 5. Start the deployment. The build installs packages, generates the Prisma client, builds the website and **applies new migrations** to `DATABASE_URL`.
 
 Pushing does not deploy, because automatic deployment is off in `render.yaml`. Start later deployments by hand on Render.

@@ -2,7 +2,7 @@
 
 This document describes how Mirro works and why. For features and setup, see [README.md](README.md).
 
-It describes the code on the branch `feat/realtime-collaboration` as of 26 December 2026:
+It describes the code on the branch `main` as of 26 December 2026:
 
 | Status | Parts |
 |---|---|
@@ -676,7 +676,7 @@ flowchart LR
   S --> G["Google Gemini"]
 ```
 
-[`render.yaml`](render.yaml) describes the web service. It is deployed by hand from the branch `feat/realtime-collaboration`. All five migrations are applied to the live database.
+[`render.yaml`](render.yaml) describes the web service. It is deployed by hand from the branch `feat/realtime-collaboration`, which is kept at the same commit as `main`. All five migrations are applied to the live database.
 
 | Aspect | Configuration |
 |---|---|
@@ -686,7 +686,7 @@ flowchart LR
 | Deployments | Started by hand; a push doesn't deploy |
 | Health check | A static file, so that it doesn't keep the database awake |
 | Secrets | `DATABASE_URL` and `GEMINI_API_KEY` are entered on Render, `JWT_SECRET` is generated there |
-| AI | `AI_IN_API=true`, set on Render and not in `render.yaml` |
+| AI | `AI_IN_API=true`, so the API works on the AI jobs |
 | Proxies | `TRUST_PROXY=3`, measured on the live service |
 
 **Consequences of this setup**

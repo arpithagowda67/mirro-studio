@@ -27,3 +27,7 @@ services:
         value: "3"
       - key: ENABLE_EVAL_API
         value: "true"
+      - key: GEMINI_API_KEY # For the AI features. Typed in on Render, never stored here. Empty turns them off
+        sync: false
+      - key: AI_IN_API # There is no separate worker on the free plan
+        value: "true"
