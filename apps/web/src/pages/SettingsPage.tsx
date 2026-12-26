@@ -34,7 +34,7 @@ export function SettingsPage() {
       </section>
       <div className="grid gap-6 xl:grid-cols-2">
         <ProfileForm name={name} setName={setName} color={color} setColor={setColor} />
-        <PasswordForm />
+        {isDemo(user) ? <DemoNote /> : <PasswordForm />}
       </div>
     </div>
   );
@@ -56,6 +56,20 @@ function Preview({ name, color }: { name: string; color: string }) {
         </span>
       </div>
     </div>
+  );
+}
+
+/** Demo accounts have no password (see demo.ts on the server). */
+const isDemo = ({ email }: User) => /^demo-.*@example\.test$/.test(email);
+
+function DemoNote() {
+  return (
+    <section className={card}>
+      <Heading icon={<LockKeyhole size={20} />} title="Demo account" text="It has no password and lasts for 24 hours." />
+      <p className="text-sm text-muted">
+        You can't get back into it after signing out. To keep your boards, sign out, choose “Create an account” and start there.
+      </p>
+    </section>
   );
 }
 

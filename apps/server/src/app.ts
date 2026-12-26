@@ -8,6 +8,7 @@ import { authRoutes } from "./auth/routes.ts";
 import type { TokenService } from "./auth/tokens.ts";
 import { aiRoutes } from "./boards/ai.ts";
 import { commentRoutes } from "./boards/comments.ts";
+import { demoRoute } from "./boards/demo.ts";
 import { evalObjectRoutes, evalSessionRoute } from "./boards/evaluation.ts";
 import { importRoutes, isImportPath } from "./boards/import.ts";
 import { boardRoutes } from "./boards/routes.ts";
@@ -54,6 +55,7 @@ export function createApp({ config, db, log, tokens, accessChanged, importBoard,
   });
 
   app.use("/api", authRoutes({ db, tokens, accessChanged, authRateLimit }));
+  app.use("/api", demoRoute(db, tokens, boards, authRateLimit));
   if (config.ENABLE_EVAL_API) app.use("/api", evalSessionRoute(db, tokens, config.EVAL_RATE_LIMIT));
   // Everything below needs a signed-in user.
   app.use("/api", requireAuth(tokens));

@@ -15,6 +15,8 @@ import { PALETTE } from "./palette.ts";
 import { useCanvas, useCanvasStore } from "./store.ts";
 
 const POLL_MS = 1500;
+/** The most notes the server groups at once. */
+const MAX_NOTES = 100;
 const names: Record<AiJob["type"], string> = { CLUSTER: "Grouped notes", DIAGRAM: "Diagram", SUMMARY: "Board summary", CRITIQUE: "Board critique" };
 
 /** The jobs of this board. Asks again and again while one is being worked on, and not otherwise. */
@@ -87,8 +89,11 @@ function AiPanel({ boardId, role, onShowComments, onClose }: BoardInfo & { onSho
   const objects = useCanvas((s) => s.objects);
   const selected = useCanvas((s) => s.selected);
   const readOnly = useCanvas((s) => s.readOnly);
+  const canvas = useCanvasStore();
 
-  const notes = selected.filter((id) => objects[id]?.type === "sticky" && objects[id].text.trim());
+  const isNote = (id: string) => objects[id]?.type === "sticky" && !!objects[id].text.trim();
+  const notes = selected.filter(isNote);
+  const allNotes = Object.keys(objects).filter(isNote);
   const jobs = data?.jobs ?? [];
   const shown = jobs.find((job) => job.id === shownId);
   const busy = sending || jobs.some((job) => job.mine && isActive(job));
@@ -149,11 +154,24 @@ function AiPanel({ boardId, role, onShowComments, onClose }: BoardInfo & { onSho
             {canAsk && !readOnly && (
               <Feature icon={<LayoutGrid size={16} aria-hidden />} title="Group sticky notes">
                 <p className="text-sm text-muted">
-                  {notes.length < 2 ? "Select at least two sticky notes on the board." : `${notes.length} sticky notes selected.`}
+                  {allNotes.length < 2
+                    ? "First add at least two sticky notes with text."
+                    : notes.length === 0
+                      ? "Select the notes to group: hold Shift and click each one."
+                      : notes.length === 1
+                        ? "1 note selected. Hold Shift and click at least one more."
+                        : `${notes.length} sticky notes selected.`}
                 </p>
-                <Button disabled={notes.length < 2 || busy} onClick={() => void ask({ type: "CLUSTER", noteIds: notes })}>
-                  Group selected notes
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={notes.length < 2 || busy} onClick={() => void ask({ type: "CLUSTER", noteIds: notes })}>
+                    Group selected notes
+                  </Button>
+                  {allNotes.length > 1 && allNotes.length <= MAX_NOTES && notes.length < allNotes.length && (
+                    <Button variant="secondary" onClick={() => canvas.getState().select(allNotes)}>
+                      Select all notes
+                    </Button>
+                  )}
+                </div>
               </Feature>
             )}
             {canAsk && (

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { roleLabel, type Role } from "../lib/roles.ts";
 import { useLoad } from "../lib/useLoad.ts";
+import { useRefresh } from "../lib/useRefresh.ts";
 import { BoardCover } from "./BoardCover.tsx";
 import { ErrorNote, inputClass, Loading } from "./ui.tsx";
 
@@ -40,7 +41,8 @@ export function BoardList({ title, workspaceId, emptyText }: { title: string; wo
   }, [input]);
 
   const params = new URLSearchParams({ q: query, ...(workspaceId && { workspaceId }) });
-  const { data, error } = useLoad<{ boards: Board[] }>(`/boards?${params}`);
+  const { lastData: data, error, reload } = useLoad<{ boards: Board[] }>(`/boards?${params}`);
+  useRefresh(reload);
 
   return (
     <div className="space-y-4">

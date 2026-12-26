@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { api } from "../lib/api.ts";
 import { roleLabel } from "../lib/roles.ts";
+import { useRefresh } from "../lib/useRefresh.ts";
 import { useWorkspaces, type Workspace } from "../lib/workspaces.ts";
 import { NameDialog } from "./NameDialog.tsx";
 import { ErrorNote, Loading } from "./ui.tsx";
@@ -20,6 +21,7 @@ export function Sidebar() {
   const [creating, setCreating] = useState(false);
   // Someone may have been invited to another one meanwhile.
   useEffect(() => void load(), [load, pathname]);
+  useRefresh(load);
 
   return (
     <aside className="order-last shrink-0 border-t border-line bg-white p-4 lg:order-first lg:w-64 lg:border-t-0 lg:border-r">

@@ -20,6 +20,18 @@ import { useSubmit } from "../lib/useSubmit.ts";
 
 /** Icon-only buttons on phones. */
 const compact = "max-sm:px-2.5";
+/** What the server says about a board that doesn't exist and about one that this person can't open. */
+const NOT_FOUND = "Board not found";
+
+const LostNotes = () => (
+  <svg viewBox="0 0 200 96" className="mx-auto w-52" fill="none" strokeLinecap="round" aria-hidden>
+    <path d="M20 30l44-8 8 44-44 8z" className="fill-rose" />
+    <path d="M136 22l44 8-8 44-44-8z" className="fill-mint" />
+    <path d="M70 14h60v48l-14 14H70z" className="fill-sun" />
+    <path d="M130 62h-14v14z" className="fill-black/20" />
+    <path d="M91 35c0-14 20-14 20-1 0 9-10 9-10 17M101 62v.1" strokeWidth={6} className="stroke-navy" />
+  </svg>
+);
 
 export function BoardPage() {
   const { boardId } = useParams();
@@ -61,17 +73,35 @@ export function BoardPage() {
   if (error && !loaded) {
     const replaced = userId && boardId ? storedText(userId, boardId) : "";
     return (
-      <div className="mx-auto max-w-md space-y-4 px-6 py-10">
-        <ErrorNote>{error}</ErrorNote>
-        {replaced && (
-          <div className="space-y-2 text-sm">
-            <p>A restore had replaced some text of yours on this board. It is still kept in this browser.</p>
-            <CopyText text={replaced} action="Copy the replaced text" />
+      <div className="board-ground font-brand grid h-full place-items-center overflow-y-auto p-6">
+        <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-white p-8 text-center shadow-lg">
+          <LostNotes />
+          <div>
+            <h1 role="alert" className="text-2xl font-extrabold tracking-tight">
+              {error}
+            </h1>
+            {error === NOT_FOUND && (
+              <p className="mt-2 text-muted">It may have been deleted, or it hasn't been shared with you. Ask its owner to add you, then try again.</p>
+            )}
           </div>
-        )}
-        <Link to="/" className="text-sm underline underline-offset-4">
-          Back to dashboard
-        </Link>
+          {replaced && (
+            <div className="space-y-2 text-left text-sm">
+              <p>A restore had replaced some text of yours on this board. It is still kept in this browser.</p>
+              <CopyText text={replaced} action="Copy the replaced text" />
+            </div>
+          )}
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            >
+              <ArrowLeft size={16} aria-hidden /> Back to dashboard
+            </Link>
+            <Button variant="secondary" onClick={reload}>
+              Try again
+            </Button>
+          </div>
+        </div>
       </div>
     );
   }

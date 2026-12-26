@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import { useState, type FormEvent, type PointerEvent } from "react";
 import { Link, Navigate, useLocation } from "react-router";
 import { Logo } from "../components/Logo.tsx";
@@ -16,7 +17,19 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
 
   // Return to the page that asked for a sign-in, such as a share link.
   const from = (location.state as { from?: string } | null)?.from ?? "/";
+  const demo = useSubmit();
+  const [demoBoard, setDemoBoard] = useState<{ boardId: string; commentId: string } | null>(null);
+  if (token && demoBoard) return <Navigate to={`/boards/${demoBoard.boardId}`} state={{ comment: demoBoard.commentId }} replace />;
   if (token) return <Navigate to={from} replace />;
+
+  function startDemo() {
+    void demo.submit(async () => {
+      const result = await api<{ token: string; user: User; boardId: string; commentId: string }>("/auth/demo", "POST");
+      // Someone who came with a share link wants that board. Others get the sample board.
+      if (!from.startsWith("/share/")) setDemoBoard(result);
+      signIn(result.token, result.user);
+    });
+  }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -65,10 +78,17 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
             {...field("password")}
           />
           <ErrorNote>{error}</ErrorNote>
-          <Button type="submit" busy={busy} className="w-full">
+          <Button type="submit" busy={busy} disabled={demo.busy} className="w-full">
             {isRegister ? "Create account" : "Sign in"}
           </Button>
         </form>
+        <div className="mt-4 space-y-2">
+          <Button variant="secondary" busy={demo.busy} disabled={busy} onClick={startDemo} className="w-full border-sun! bg-sun/40! font-semibold hover:bg-sun!">
+            Try the demo {!demo.busy && <ArrowRight size={16} aria-hidden />}
+          </Button>
+          <p className="text-center text-xs text-muted">No account needed. The sample board is yours for a day.</p>
+          <ErrorNote>{demo.error}</ErrorNote>
+        </div>
         <p className="mt-5 text-sm text-muted">
           {isRegister ? "Already have an account? " : "New to Mirro? "}
           <Link

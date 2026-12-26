@@ -117,7 +117,7 @@ export function VoicePanel({ voice, onClose }: { voice: Voice; onClose(): void }
       </div>
       <p className="text-xs text-muted">
         {support !== "unsupported" && "Speech is recognised on your device. Mirro never receives or stores the recording. "}
-        Nothing is added to the board until you create the notes.
+        Nothing is added to the board until you create the notes. Your words become new notes; they can't change a note that is already there.
       </p>
     </section>
   );
