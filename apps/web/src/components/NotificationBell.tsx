@@ -117,7 +117,7 @@ export function NotificationBell() {
           </header>
           <div className="min-h-0 space-y-2 overflow-y-auto p-2">
             <ErrorNote>{error}</ErrorNote>
-            {notifications.length === 0 && !error && <p className="p-2 text-sm text-muted">Nothing yet. You are told here when someone mentions you in a comment.</p>}
+            {notifications.length === 0 && !error && <p className="p-2 text-sm text-muted">Nothing yet. You are told here when someone mentions you in a comment or replies to you.</p>}
             <ul>
               {notifications.map((notification) => (
                 <li key={notification.id}>
@@ -129,7 +129,8 @@ export function NotificationBell() {
                     {notification.comment && <Avatar {...notification.comment.author} />}
                     <span className="min-w-0 flex-1">
                       <span className="block break-words">
-                        <strong className="font-semibold">{notification.comment?.author.name}</strong> mentioned you on{" "}
+                        <strong className="font-semibold">{notification.comment?.author.name}</strong>{" "}
+                        {notification.type === "REPLY" ? "replied in your conversation on" : "mentioned you on"}{" "}
                         <strong className="font-semibold">{notification.board.title}</strong>
                       </span>
                       <span className="line-clamp-2 break-words text-muted">{notification.comment?.body}</span>

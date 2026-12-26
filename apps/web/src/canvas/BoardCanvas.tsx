@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { useStore } from "zustand";
 import { ErrorNote, Loading } from "../components/ui.tsx";
 import { canSeeHistory, type Role } from "../lib/roles.ts";
-import { AiAssistant } from "./AiPanel.tsx";
+import { AiButton, AiPanel } from "./AiPanel.tsx";
 import { BoardEnded, BoardNotices, LiveStatus } from "./BoardNotices.tsx";
 import { byStackingOrder } from "./changes.ts";
 import { commentNews } from "./comments.ts";
@@ -90,6 +90,7 @@ function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
   // Kept here so that text which is not on the board yet outlives closing the panel.
   const [voice] = useState(() => createVoice());
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const reader = canSeeHistory(role) ? role : null;
   const historyOpen = panels.open === "history" && reader !== null;
   const commentsOpen = panels.open === "comments";
@@ -97,6 +98,10 @@ function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
   // Opening the history again starts with the board, not with what was looked at last time.
   useEffect(() => {
     if (panels.open !== "history") setShownId(null);
+  }, [panels.open]);
+  // One panel at a time.
+  useEffect(() => {
+    if (panels.open) setAiOpen(false);
   }, [panels.open]);
   useEffect(
     () => live.state.subscribe((now, before) => {
@@ -164,7 +169,17 @@ function Canvas({ live, boardId, userId, storageKey, panels }: CanvasProps) {
             onClose={() => panels.setOpen(null)}
           />
         ) : (
-          <AiAssistant boardId={boardId} role={role} onShowComments={() => panels.setOpen("comments")} />
+          aiOpen && <AiPanel boardId={boardId} role={role} onShowComments={() => panels.setOpen("comments")} onClose={() => setAiOpen(false)} />
+        )}
+        {!versionId && (panels.open || !aiOpen) && (
+          <AiButton
+            // On phones the history covers the whole board.
+            className={historyOpen ? "max-sm:hidden" : ""}
+            onOpen={() => {
+              panels.setOpen(null);
+              setAiOpen(true);
+            }}
+          />
         )}
       </div>
     </CanvasContext>
@@ -251,7 +266,8 @@ function Surface() {
     >
       <div
         style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
-        className="absolute top-0 left-0 origin-top-left"
+        // From afar nobody sees the shadows of the notes, but drawing thousands of them makes moving around slow.
+        className={`absolute top-0 left-0 origin-top-left ${viewport.zoom < 0.4 ? "[&_[data-type=sticky]]:shadow-none" : ""}`}
       >
         <VisibleObjects />
       </div>

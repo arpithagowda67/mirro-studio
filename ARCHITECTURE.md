@@ -124,6 +124,7 @@ The app uses React with React Router. Pages cover sign-in, the dashboard, worksp
 ### Drawing
 
 - Objects are **DOM elements** inside one container that is moved and scaled with a CSS transform. There is no `<canvas>` element.
+- Below 40% zoom, sticky notes are drawn without their shadow. Thousands of shadows were what made panning slow.
 - Only objects on or near the screen are rendered. The list is worked out again after panning about one 200-pixel tile, not on every frame.
 - Objects keep their identity when nothing about them changed, so React can skip them.
 - Frames lie behind all other objects. Others are ordered by `z`, then by ID, so every browser draws the same order.
@@ -187,6 +188,7 @@ The role is the lowest one that is allowed.
 |---|---|
 | `GET /api/health` | public; `503` if the database can't be reached |
 | `POST /api/auth/register`, `POST /api/auth/login` | public, rate limited |
+| `POST /api/auth/demo` | public, rate limited; makes a guest without a password who owns a sample board |
 | `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | signed in |
 | `GET /api/workspaces`, `POST /api/workspaces` | signed in |
 | `GET /api/workspaces/:id` | workspace member |
@@ -208,13 +210,13 @@ The role is the lowest one that is allowed.
 | `POST /api/boards/:id/comments` | commenter |
 | `GET /api/notifications`, `POST /api/notifications/read` | signed in; only the user's own |
 | `GET /api/boards/:id/ai/jobs`, `GET …/ai/jobs/:jobId` | viewer |
-| `POST /api/boards/:id/ai/jobs` | commenter for a summary, otherwise editor |
+| `POST /api/boards/:id/ai/jobs` | commenter for a summary or critique, otherwise editor |
 
 `import` takes over boards from an early version of the app that kept them only in the browser. It never happens without the user's confirmation. The endpoints of [section 12](#12-evaluation-api) are added only if they are turned on.
 
 ### Comments, mentions and notifications
 
-> **Live** since 26 December 2026, with commit `414f7f6`. It needed no migration, because its tables have existed since the first one.
+> **Live** since 26 December 2026. It needed no migration, because its tables have existed since the first one.
 
 Comments are rows in PostgreSQL, **not part of the shared document**. So undo and restoring a version don't touch them, and people who may not edit can still write them (`apps/server/src/boards/comments.ts`, `apps/server/src/notifications.ts`).
 
@@ -223,7 +225,7 @@ sequenceDiagram
   participant A as Author
   participant S as Server
   participant O as Others on the board
-  A->>S: POST comments (id, objectId, body, mentions)
+  A->>S: POST comments (id, objectId or parentId, body, mentions)
   S->>S: check the role, and that the object is on the board
   S->>S: one transaction: lock and check access, save comment, mentions and notifications
   S-->>A: 201 with the comment
@@ -234,15 +236,16 @@ sequenceDiagram
 | Request | Body | Answer |
 |---|---|---|
 | `GET /api/boards/:id/comments` | – | The latest 500, oldest first |
-| `POST /api/boards/:id/comments` | `id` (UUID chosen by the browser), `body` (up to 2,000 characters), `objectId` and `mentions` (up to 20 user IDs), both optional | `201`; `200` if this comment already exists |
+| `POST /api/boards/:id/comments` | `id` (UUID chosen by the browser), `body` (up to 2,000 characters), `objectId`, `parentId` (the comment it answers) and `mentions` (up to 20 user IDs), all optional | `201`; `200` if this comment already exists |
 | `GET /api/notifications` | – | The latest 50 and the number of unread ones |
 | `POST /api/notifications/read` | `ids`, or nothing for all of them | `204` |
 
 - **All or nothing:** the access of the author and of everyone mentioned is locked and checked in the transaction that saves. If one of them can't open the board, the answer is `422` and nothing is posted.
 - **Repeating is safe:** the same `id` again returns the comment that exists. With someone else's `id` the answer is `409`.
+- **Threads** have one level: a reply to a reply joins the same thread. A reply takes over the object of its thread, whatever the request says, and stays possible after that object was deleted. The comment it answers must be on the same board, otherwise the answer is `404`.
 - **Objects:** an object that isn't on this board, or was deleted, gives `404`. Later deletion keeps the comment; the browser then shows "Object deleted".
 - **Live:** the message says only that there is something new. What it is comes through the API, which checks access. Tabs opened before this existed don't announce `hearsComments` when they join and are not told, because they would mistake the message for another one.
-- **Notifications** are made for mentions only, never for the author. Those of a board that the user can't open are neither listed, counted nor marked as read.
+- **Notifications** are made for mentions, and for a reply to everyone who has written in the thread. Someone who is also mentioned gets only the mention, someone who has lost access gets nothing, and the author is never told. Those of a board that the user can't open are neither listed, counted nor marked as read.
 - **The bell** asks when the open board hears of a comment, when a tab becomes visible, and every 30 seconds while it is visible. A visible tab therefore keeps the free server and its database awake.
 - **Selecting:** people who may not edit have only the hand tool. A click without a drag selects an object for them; everything that would change it is still refused in the browser's store and on the server.
 
@@ -290,7 +293,7 @@ erDiagram
 | `AiJob` | AI requests, progress and proposals |
 | `AiUsage` | Accepted AI requests, for the limits. It has no relations, so deleting a board or account doesn't give requests back |
 
-`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out. The same goes for `Comment.parentId`, `Comment.resolvedAt` and the notification type `REPLY`.
+`AiOperation` exists in the schema, **but no code uses it**, so the diagram leaves it out. The same goes for `Comment.resolvedAt`.
 
 | Migration | Adds |
 |---|---|
@@ -537,7 +540,7 @@ flowchart TD
 | `DIAGRAM` | The user's description, at most 2,000 characters | At most 30 shapes, arrows only between existing shapes. The layout of shapes, arrows and labels is computed, not generated |
 | `SUMMARY` | The text on the board in reading order, up to the limit | An owner or deadline is kept only if that text is on the board. The result says how much of the board was read |
 
-`CLUSTER` and `DIAGRAM` need an editor, `SUMMARY` a commenter.
+`CLUSTER` and `DIAGRAM` need an editor, `SUMMARY` and `CRITIQUE` a commenter.
 
 ### Review before applying
 
@@ -641,11 +644,11 @@ Tests use Vitest. Server and web tests run against a real PostgreSQL and real We
 | Suite | Focus | Tests |
 |---|---|---|
 | `packages/board` | Document, undo and delete rules, restore, plans | 94 |
-| `packages/ai` | Answer checks, layout, one request per job, errors | 30 |
-| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, comments and notifications, shutdown | 415 |
-| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards; mentions, and selecting without the right to edit | 177 |
+| `packages/ai` | Answer checks, layout, one request per job, errors | 40 |
+| `apps/server` | Permissions, forged updates, saving, overlapping servers, snapshots, versions, evaluation API, AI jobs, opening a board, comments and notifications, demo guests, shutdown | 430 |
+| `apps/web` | Canvas logic; browser code against a real server; six people; restores with offline edits; opening large boards; mentions, and selecting without the right to edit | 195 |
 
-All 716 passed in the last full local run on 26 December 2026, with Node 24.24.0. In a run on 25 December, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
+All 759 passed in the last full local run on 26 December 2026, with Node 24.24.0. In a run on 25 December, two server tests exceeded their 20-second limit on the busy computer; they passed when repeated. The web tests need Node 24, see [README.md](README.md#testing).
 
 Tests cover all three version limits: 40 automatic, 20 manual and 10 made before restores. The intervals are tested with shortened times.
 
@@ -700,9 +703,9 @@ flowchart LR
 | 40 automatic versions may cover only a short time if people come and go often | Thin out older versions instead of deleting the oldest |
 | An object whose creation was undone can return through a late edit, even after a restore | A stricter rule for restored boards |
 | One server process | A message channel between servers, and shared presence |
-| Slow drawing with thousands of visible objects | Simplified objects when zoomed out, or canvas rendering |
+| Drawing many thousands of visible objects takes long. Below 40% zoom, notes have no shadow, which raised panning with 2,000 visible objects from about 18 to 60 frames per second | Simplified objects when zoomed out, or canvas rendering |
 | Arrows are not attached to shapes | Store which shapes an arrow connects |
-| Comments can't be answered, resolved, edited or deleted | The table already has columns for threads and resolving |
+| Comments can't be resolved, edited or deleted | The table already has a column for resolving |
 | The bell looks every 30 seconds outside the open board | A live connection for each person, not only for each board |
 | The sign-in token is in `localStorage` | Cookies that scripts can't read, next to Bearer tokens for the API |
 | No CI | Run type checks and all suites on every push |

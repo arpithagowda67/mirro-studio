@@ -1,4 +1,4 @@
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare, Reply, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
 import { Avatar, Button, ErrorNote, inputClass, Loading } from "../components/ui.tsx";
@@ -7,7 +7,7 @@ import { canComment, type Role } from "../lib/roles.ts";
 import { useLoad } from "../lib/useLoad.ts";
 import { useSubmit } from "../lib/useSubmit.ts";
 import {
-  addComment, describeObject, LIST_LIMIT, listComments, matching, mentionsIn, openMention, type Comment, type Member, type NewComment,
+  addComment, describeObject, LIST_LIMIT, listComments, matching, mentionsIn, openMention, threadsOf, type Comment, type Member, type NewComment,
 } from "./comments.ts";
 import { boundsOf } from "./geometry.ts";
 import type { LiveBoard } from "./live.ts";
@@ -36,6 +36,11 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
   const [marked, setMarked] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const shown = target ? comments?.filter(({ objectId }) => objectId === target.id) : comments;
+  const threads = threadsOf(shown ?? []);
+  const mayWrite = role !== null && canComment(role);
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  // Not while its thread is out of sight, because another object is selected.
+  const answered = threads.find(({ first }) => first.id === replyingTo)?.first;
 
   /** Selects what a comment is about and brings it into view. */
   const show = useCallback(
@@ -64,10 +69,11 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
   }, [goTo, comments, show, onArrived]);
 
   const last = shown?.at(-1)?.id;
-  // The newest is at the bottom, and the one asked for may be anywhere.
+  // The newest may be a reply further up, and the one asked for may be anywhere.
   useEffect(() => {
-    const items = [...(list.current?.children ?? [])] as HTMLElement[];
-    (items.find((item) => item.dataset.commentId === marked) ?? items.at(-1))?.scrollIntoView({ block: "nearest" });
+    const items = [...(list.current?.querySelectorAll<HTMLElement>("[data-comment-id]") ?? [])];
+    const withId = (id: string | null | undefined) => items.find((item) => item.dataset.commentId === id);
+    (withId(marked) ?? withId(last))?.scrollIntoView({ block: "nearest" });
   }, [last, marked, target?.id]);
 
   return (
@@ -104,44 +110,75 @@ export function CommentsPanel({ boardId, userId, role, live, goTo, onArrived, on
         {shown?.length === 0 && <p className="text-sm text-muted">{target ? "No comments on this object yet." : "No comments yet."}</p>}
         {comments?.length === LIST_LIMIT && <p className="text-xs text-muted">Only the latest {LIST_LIMIT} comments are shown.</p>}
         <ul ref={list} className="space-y-3">
-          {shown?.map((comment) => {
-            const object = comment.objectId === null ? undefined : objects[comment.objectId];
+          {threads.map(({ first, replies }) => {
+            const object = first.objectId === null ? undefined : objects[first.objectId];
             return (
-              <li
-                key={comment.id}
-                data-comment-id={comment.id}
-                className={`rounded-lg border p-3 text-sm ${comment.id === marked ? "border-navy bg-paper" : "border-line"}`}
-              >
-                <div className="flex items-center gap-2">
-                  <Avatar name={comment.author.name} color={comment.author.color} />
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">{comment.author.name}</p>
-                    <p className="text-xs text-muted">{when(comment.createdAt)}</p>
-                  </div>
-                </div>
-                <p className="mt-2 break-words whitespace-pre-wrap">
-                  <Body comment={comment} />
-                </p>
+              <li key={first.id} className={`rounded-lg border p-3 text-sm ${first.id === marked ? "border-navy bg-paper" : "border-line"}`}>
+                <Entry comment={first} />
                 {!target &&
-                  comment.objectId !== null &&
+                  first.objectId !== null &&
                   (object ? (
-                    <button type="button" onClick={() => show(comment)} className="mt-2 block max-w-full truncate text-xs text-muted underline underline-offset-2">
+                    <button type="button" onClick={() => show(first)} className="mt-2 block max-w-full truncate text-xs text-muted underline underline-offset-2">
                       {describeObject(object)}
                     </button>
                   ) : (
                     <p className="mt-2 text-xs text-muted italic">Object deleted</p>
                   ))}
+                {replies.length > 0 && (
+                  <ul aria-label={`Replies to ${first.author.name}`} className="mt-3 space-y-3 border-l-2 border-line pl-3">
+                    {replies.map((reply) => (
+                      <li key={reply.id} className={reply.id === marked ? "rounded-lg bg-paper outline-2 outline-offset-4 outline-navy" : ""}>
+                        <Entry comment={reply} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {mayWrite && (
+                  <button
+                    type="button"
+                    aria-label={`Reply to ${first.author.name}`}
+                    onClick={() => setReplyingTo(first.id)}
+                    className="mt-2 flex items-center gap-1 text-xs font-medium text-muted hover:text-navy"
+                  >
+                    <Reply size={14} aria-hidden /> Reply
+                  </button>
+                )}
               </li>
             );
           })}
         </ul>
       </div>
-      {role && canComment(role) ? (
-        <CommentForm boardId={boardId} userId={userId} objectId={target?.id ?? null} onAdded={load} />
+      {mayWrite ? (
+        <CommentForm
+          boardId={boardId}
+          userId={userId}
+          objectId={target?.id ?? null}
+          answered={answered}
+          onStopReplying={() => setReplyingTo(null)}
+          onAdded={load}
+        />
       ) : (
         <p className="border-t border-line px-4 py-3 text-xs text-muted">You can read comments. Writing them takes the role of a commenter.</p>
       )}
     </section>
+  );
+}
+
+/** Who wrote a comment, when, and what. */
+function Entry({ comment }: { comment: Comment }) {
+  return (
+    <div data-comment-id={comment.id}>
+      <div className="flex items-center gap-2">
+        <Avatar name={comment.author.name} color={comment.author.color} />
+        <div className="min-w-0">
+          <p className="truncate font-medium">{comment.author.name}</p>
+          <p className="text-xs text-muted">{when(comment.createdAt)}</p>
+        </div>
+      </div>
+      <p className="mt-2 break-words whitespace-pre-wrap">
+        <Body comment={comment} />
+      </p>
+    </div>
   );
 }
 
@@ -186,10 +223,13 @@ interface CommentFormProps {
   boardId: string;
   userId: string;
   objectId: string | null;
+  /** The comment that a reply is being written to. */
+  answered: Comment | undefined;
+  onStopReplying(): void;
   onAdded(): Promise<void>;
 }
 
-function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
+function CommentForm({ boardId, userId, objectId, answered, onStopReplying, onAdded }: CommentFormProps) {
   const { lastData, error: membersError, reload } = useLoad<{ members: Member[] }>(`/boards/${boardId}/members`);
   const others = useMemo(() => lastData?.members.filter(({ id }) => id !== userId) ?? [], [lastData, userId]);
   const [body, setBody] = useState("");
@@ -232,9 +272,16 @@ function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
     if (at !== null) input.current?.setSelectionRange(at, at);
   });
 
+  const answeredId = answered?.id;
+  useEffect(() => {
+    if (answeredId) input.current?.focus();
+  }, [answeredId]);
+
   const send = () =>
     submit(async () => {
-      const comment: NewComment = { objectId, body: body.trim(), mentions: mentioned.map(({ id }) => id) };
+      const comment: NewComment = {
+        objectId: answered ? answered.objectId : objectId, parentId: answered?.id, body: body.trim(), mentions: mentioned.map(({ id }) => id),
+      };
       const content = JSON.stringify(comment);
       if (attempt.current.content !== content) attempt.current = { content, id: crypto.randomUUID() };
       try {
@@ -249,6 +296,7 @@ function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
       setCursor(0);
       setPicked(new Set());
       setClosedAt(null);
+      onStopReplying();
       await onAdded();
     });
 
@@ -297,10 +345,18 @@ function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
           ))}
         </ul>
       )}
+      {answered && (
+        <p className="flex items-center justify-between gap-2 text-xs">
+          <span className="min-w-0 truncate">Replying to {answered.author.name}</span>
+          <button type="button" onClick={onStopReplying} className="shrink-0 underline underline-offset-2">
+            Cancel reply
+          </button>
+        </p>
+      )}
       <textarea
         ref={input}
-        aria-label={objectId ? "Comment on the selected object" : "Comment on the board"}
-        placeholder={objectId ? "Comment on this object. @ mentions someone" : "Comment on the board, or select an object first. @ mentions someone"}
+        aria-label={answered ? "Your reply" : objectId ? "Comment on the selected object" : "Comment on the board"}
+        placeholder={answered ? "Write a reply. @ mentions someone" : objectId ? "Comment on this object. @ mentions someone" : "Comment on the board, or select an object first. @ mentions someone"}
         aria-autocomplete="list"
         aria-controls={choices.length > 0 ? listId : undefined}
         aria-activedescendant={choices.length > 0 ? `${listId}-${current}` : undefined}
@@ -321,7 +377,7 @@ function CommentForm({ boardId, userId, objectId, onAdded }: CommentFormProps) {
       {mentioned.length > 0 && <p className="text-xs break-words text-muted">Will be notified: {mentioned.map(({ name }) => name).join(", ")}</p>}
       <ErrorNote>{error ?? (membersError && `The names for @ could not be loaded. ${membersError}`)}</ErrorNote>
       <Button type="submit" className="w-full" busy={busy} disabled={!body.trim()}>
-        {objectId ? "Comment on this object" : "Comment on the board"}
+        {answered ? "Reply" : objectId ? "Comment on this object" : "Comment on the board"}
       </Button>
     </form>
   );

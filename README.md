@@ -9,7 +9,7 @@ Built for the Accio India AI Open 2026, Round 2 (Full Stack Developer – Scale)
 ## Contents
 
 - [Project status](#project-status)
-- [Test instructions for evaluators](#test-instructions-for-evaluators)
+- [Test logins and instructions for evaluators](#test-logins-and-instructions-for-evaluators)
 - [The problem](#the-problem)
 - [Features](#features)
 - [Known limitations](#known-limitations)
@@ -36,9 +36,17 @@ As of 26 December 2026:
 
 The `main` branch holds the complete project. The live demo is deployed from `feat/realtime-collaboration`.
 
-## Test instructions for evaluators
+## Test logins and instructions for evaluators
 
-For the live demo at https://mirro-studio.onrender.com. There are no shared logins: you create your own accounts, which takes a few minutes.
+For the live demo at https://mirro-studio.onrender.com. No password is needed:
+
+| You want | Do this |
+|---|---|
+| **A look around, in one click** | On the sign-in page choose **Try the demo**. You become a new guest who owns a sample board with notes, a diagram and a comment |
+| **All four roles on one board** | [Run the short script below](#faster-all-four-roles-in-one-step). It makes an owner, an editor, a commenter and a viewer |
+| **The way a real team starts** | Create your own accounts, as described next. It takes a few minutes |
+
+There is no shared password on purpose: everyone gets a board of their own, so evaluators can't disturb each other.
 
 One browser profile holds one sign-in at a time. Use a separate browser, profile or private window for each person.
 
@@ -86,6 +94,7 @@ Sign in as an editor or owner, open a board, and keep a second browser window op
 | Live editing | Edit in both windows at once | Both changes stay. You see the other person's cursor and selection |
 | Lost connection | In F12 → Network choose "Offline", edit, then go online again. Don't close the tab | Your edits are sent, and the other window shows them |
 | Comments | Select a note, choose **Comments**, write `@` and pick a person | The comment appears in both windows, and that person's bell shows 1 |
+| Threads | In the other window choose **Reply** under that comment | The reply appears under it in both windows, and the first person's bell shows 1 |
 | Version history | **History** → **Save the current board**. Change something, click the saved version, **Restore this version** | First a preview, then the old board for everyone |
 | Group notes | Select 3 or more notes, **AI** → **Group selected notes** | Proposed groups. The board changes only after **Apply to board** |
 | Diagram | **AI** → describe a process → **Draw diagram** | A preview, then shapes and arrows after **Add to board** |
@@ -150,11 +159,12 @@ Everything in this section is implemented. All of it, including [version history
 
 ### Comments, mentions and notifications
 
-> **Live** in the demo since 26 December 2026 (commit `414f7f6`), and checked there with new test accounts and boards.
+> **Live** in the demo since 26 December 2026, and checked there with new test accounts and boards.
 
 - Comments on the selected object, or on the whole board if nothing is selected. Everyone with the board open sees them at once
+- Replies in threads. Everyone who has written in a thread is told about a new reply
 - `@` mentions of people who can open the board, with a list to choose from
-- A bell on every page shows who mentioned you, with the number of unread notifications. Clicking one opens the board at that comment and marks it as read
+- A bell on every page shows who mentioned you or replied to you, with the number of unread notifications. Clicking one opens the board at that comment and marks it as read
 - Viewers can read comments but not write them. Commenters and viewers can select an object with a click, without being able to change it
 - When an object is deleted, its comments stay, marked "Object deleted"
 
@@ -203,7 +213,7 @@ Time until a board is on screen and usable, measured on the live demo on 25 Dece
 | 500 | 2.60 → 1.44 s | 1.52 → 0.93 s |
 | 2,000 | 2.77 → **1.71 s** | 2.23 → **1.44 s** |
 
-**These are measurements, not a guarantee.** They come from one computer in India, in headless Edge, while the free server was awake. With 2,000 objects, six of the seven first visits took 1.6 to 1.9 s and one took **3.05 s**. A slower connection or device takes longer, and so does the first visit after the server has slept.
+**These are measurements, not a guarantee.** They come from one computer in India, in headless Edge, while the free server was awake. With 2,000 objects, six of the seven first visits took 1.6 to 1.9 s and one took **3.05 s**. Measured again on 26 December with 2,000 objects, the medians were **1.88 s** for a first visit (1.6 to 2.6 s) and **1.43 s** for a return visit. Right after heavy use of the small free server, the first-visit median was 2.45 s, and two visits took more than 7 s. A slower connection or device takes longer, and so does the first visit after the server has slept.
 
 The page now connects, loads its details and prepares the board at the same time instead of one after another, and large boards are sent compressed. Details: [ARCHITECTURE.md](ARCHITECTURE.md#opening-a-board).
 
@@ -213,15 +223,15 @@ The page now connects, loads its details and prepares the board at the same time
 |---|---|
 | Version restore | At most **3,000 objects**, counting the different objects of the board and the version together. Larger restores are refused before anything changes |
 | Offline edits | They are kept in the open tab only. **Closing or reloading the tab before it reconnects loses them.** The browser warns first |
-| Comments | They can't be edited, deleted, answered in a thread or marked as resolved. The latest 500 of a board are shown. There are no marks on the canvas, and no emails |
-| Notifications | Only for mentions. They arrive at once on the board they are about, elsewhere within about 30 seconds while the tab is visible. The latest 50 are shown |
+| Comments | They can't be edited, deleted or marked as resolved. The latest 500 of a board are shown. There are no marks on the canvas, and no emails |
+| Notifications | For mentions and replies. They arrive at once on the board they are about, elsewhere within about 30 seconds while the tab is visible. The latest 50 are shown |
 | Arrows | They are not attached to shapes. Moving a shape does not move its arrows |
 | Deleted objects | They are hidden, but their content stays in the shared document that board members receive. A board's stored data does not shrink |
 | Simultaneous changes | If two people change the same field, such as the colour, at the same moment, one of the two values stays, the same for everyone. Text is merged instead, so words from both can end up side by side |
 | Refused edits | If the server refuses an edit, that tab's other unsaved edits are dropped too. The user is told and can copy the text |
-| Opening large boards | A board with 2,000 objects usually opens in less than the 2 seconds we aim for, but **this is not guaranteed**: one of seven measured first visits took 3.05 s. See [Opening a board](#opening-a-board) |
+| Opening large boards | A board with 2,000 objects usually opens in less than the 2 seconds we aim for, but **this is not guaranteed**: single first visits took 2 to 3 s, and up to 8.5 s right after heavy use of the server. See [Opening a board](#opening-a-board) |
 | Voice notes | Only where the browser recognises speech on the device (Chrome on a computer). Tried with a real microphone in Chrome, where it worked, but the accuracy was not measured. Phones: the panel fits, but recognition is not expected to work |
-| Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning was slow (about 7 frames per second in the last measurement) |
+| Large boards | Tested with up to 10,000 objects on one computer. With 2,000 objects all visible at once, panning ran at about 60 frames per second in Chrome on that computer. Slower computers and larger boards were not measured |
 | Very large edits | In a simulation of the free server's CPU, changing about 5,000 objects in one edit took too long, and everyone on the board had to reconnect |
 | Scale | One server process holds the live connections. Running several permanently is not supported |
 | AI | Free quota, usage limits, and answers that can be incomplete or wrong. One live summary missed an action item |
@@ -450,7 +460,7 @@ The server and web tests need `TEST_DATABASE_URL`, with migrations applied. No t
 | `npm run typecheck` | Types in all workspaces | no |
 | `npm run bench -w @mirro/server` | Speed with 100, 2,000 and 10,000 objects. A measurement, not a test | yes |
 
-In the last full run (26 December 2026, locally on Windows) all 747 tests passed with Node 24.24.0: 419 server, 194 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
+In the last full run (26 December 2026, locally on Windows) all 759 tests passed with Node 24.24.0: 430 server, 195 web, 94 board and 40 AI. On a slow or busy computer some server tests can exceed their 20-second limit: in a run on 25 December, two did. Three server tests that depended on timing failed now and then on 26 December and were corrected; the complete server suite then passed twice in a row. Run the workspaces one after another, with little else open.
 
 With Node 22.22.0, the server, board and AI tests, the type checks and the build of commit `8c2bbb1` passed too. **Run the web tests with Node 24:** 28 of the 160 it had then fail on Node 22.22, because its built-in WebSocket client doesn't report failed connection attempts as browsers do. The website itself runs in the browser and is not affected.
 
@@ -493,7 +503,7 @@ Six requests for the first three features, made by hand on 25 December 2026, wit
 | Text to diagram | 7 shapes and 7 arrows, correct process. One "No" label was drawn at the wrong arrow; **fixed afterwards** | 4.6 s | 259 / 459 | Worked | 3.2 s |
 | Board summary | The one decision and all 3 action items | 1.2 s | 338 / 210 | Worked, but **missed one action item** that had no owner | 1.4 s |
 
-In both runs, applying, editing and undoing the results worked. The critique got one real request on 26 December 2026, from a local script with 8 made-up notes: after 3.6 s it named the contradicting launch dates, the duplicate, the unclear note and one risk that were in them. The one live request, on the same day, failed because Google answered that its service was overloaded (503). The panel said so and nothing changed. So the critique has **not yet been seen working live with the real Gemini**.
+In both runs, applying, editing and undoing the results worked. The critique got one real request on 26 December 2026, from a local script with 8 made-up notes: after 3.6 s it named the contradicting launch dates, the duplicate, the unclear note and one risk that were in them. The first live request, on the same day, failed because Google answered that its service was overloaded (503); the panel said so and nothing changed. A later live request succeeded after 3.2 s.
 
 **Not tested with the real Gemini:** large or messy boards, other languages, many people asking at once, and how much answers vary.
 
@@ -558,12 +568,12 @@ The website hides what a role cannot do, but **the server decides**, for every r
 
 None of this is built yet:
 
-- Replies, resolving, editing and deleting comments
+- Resolving, editing and deleting comments
 - Storing unsent edits, so that they survive closing the tab
 - Dropping only the refused edit instead of all unsaved ones
 - Permanent removal of deleted objects
 - Arrows that stay attached to shapes
-- Faster drawing of large boards
+- Faster drawing of boards with far more than 2,000 objects
 - Permanent use of several servers, with a message channel between them
-- Board templates and recent activity
+- Board templates, export as an image, and recent activity
 - Tests in Firefox, Safari and on phones, and a CI pipeline

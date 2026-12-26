@@ -6,6 +6,8 @@ export interface Comment {
   id: string;
   /** Null for a comment on the board as a whole. The object may have been deleted since. */
   objectId: string | null;
+  /** The comment that started the thread, if this is a reply. */
+  parentId: string | null;
   body: string;
   createdAt: string;
   author: { id: string; name: string; color: string };
@@ -21,6 +23,7 @@ export interface Member {
 
 export interface Notification {
   id: string;
+  type: "MENTION" | "REPLY";
   readAt: string | null;
   createdAt: string;
   board: { id: string; title: string };
@@ -29,6 +32,8 @@ export interface Notification {
 
 export interface NewComment {
   objectId: string | null;
+  /** Makes it a reply, which is about the same object as the thread. */
+  parentId?: string;
   body: string;
   mentions: string[];
 }
@@ -41,6 +46,21 @@ export const listComments = async (boardId: string, signal?: AbortSignal) =>
 /** The same `id` again does nothing, so a failed request can safely be repeated. */
 export const addComment = (boardId: string, id: string, comment: NewComment) =>
   api(`/boards/${boardId}/comments`, "POST", { id, ...comment });
+
+export interface Thread {
+  first: Comment;
+  replies: Comment[];
+}
+/** Puts replies under the comment they answer. One whose thread is too old to be in the list stands alone. */
+export function threadsOf(comments: readonly Comment[]): Thread[] {
+  const threads = new Map<string, Thread>();
+  for (const comment of comments) {
+    const thread = comment.parentId === null ? undefined : threads.get(comment.parentId);
+    if (thread) thread.replies.push(comment);
+    else threads.set(comment.id, { first: comment, replies: [] });
+  }
+  return [...threads.values()];
+}
 
 export const listNotifications = (signal?: AbortSignal) =>
   api<{ notifications: Notification[]; unread: number }>("/notifications", "GET", undefined, signal);

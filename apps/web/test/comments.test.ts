@@ -2,13 +2,20 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startApi, type TestApi } from "../../server/test/helpers.ts";
 import { savedRows, setupBoard } from "../../server/test/live-helpers.ts";
-import { describeObject, matching, mentionsIn, openMention, type Member } from "../src/canvas/comments.ts";
+import { describeObject, matching, mentionsIn, openMention, threadsOf, type Comment, type Member } from "../src/canvas/comments.ts";
 import { createGestures } from "../src/canvas/gestures.ts";
 import { createCanvasStore } from "../src/canvas/store.ts";
 import type { CanvasObject } from "../src/canvas/types.ts";
 import { closeEveryone, openCanvas } from "./live-helpers.ts";
 
 const note = (id: string, x = 0): CanvasObject => ({ id, type: "sticky", x, y: 0, w: 100, h: 100, z: 1, text: "", color: "yellow" });
+
+it("puts replies under their comment, and one whose thread is missing on its own", () => {
+  const comment = (id: string, parentId: string | null = null): Comment =>
+    ({ id, parentId, objectId: null, body: id, createdAt: "", author: { id: "a", name: "Ann", color: "#000" }, mentions: [] });
+  const threads = threadsOf([comment("lost", "too old"), comment("a"), comment("b"), comment("a1", "a"), comment("b1", "b"), comment("a2", "a")]);
+  expect(threads.map(({ first, replies }) => [first.id, ...replies.map(({ id }) => id)])).toEqual([["lost"], ["a", "a1", "a2"], ["b", "b1"]]);
+});
 
 describe("selecting without the right to edit", () => {
   function setup(readOnly = true) {

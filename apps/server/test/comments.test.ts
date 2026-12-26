@@ -165,6 +165,68 @@ describe("mentions", () => {
   });
 });
 
+describe("threads", () => {
+  const start = async (by: Someone, fields: object = {}) => (await post(by, fields)).body.comment;
+  const told = async (by: Someone) => (await inbox(by)).notifications.map((n: { type: string }) => n.type);
+
+  it("a reply belongs to the thread and its object, even after that object was deleted", async () => {
+    const tab = await drawNote("n1");
+    const first = await start(people.commenter, { objectId: "n1" });
+    expect(first.parentId).toBeNull();
+    tab.edit({ n1: null });
+    await tab.allSaved();
+    const reply = await post(people.owner, { parentId: first.id });
+    expect(reply).toMatchObject({ status: 201, body: { comment: { parentId: first.id, objectId: "n1" } } });
+    // Replying to a reply goes on in the same thread.
+    const second = await post(people.editor, { parentId: reply.body.comment.id });
+    expect(second.body.comment.parentId).toBe(first.id);
+    expect((await list(people.viewer)).map((c: { parentId: string | null }) => c.parentId)).toEqual([null, first.id, first.id]);
+  });
+
+  it("tells everyone in the conversation once, but not whoever writes", async () => {
+    const first = await start(people.commenter);
+    await post(people.owner, { parentId: first.id });
+    await post(people.owner, { parentId: first.id });
+    await post(people.editor, { parentId: first.id });
+    expect(await told(people.commenter)).toEqual(["REPLY", "REPLY", "REPLY"]);
+    expect(await told(people.owner)).toEqual(["REPLY"]);
+    expect(await told(people.editor)).toEqual([]);
+    expect(await told(people.viewer)).toEqual([]);
+  });
+
+  it("tells someone who is also mentioned only about the mention", async () => {
+    const first = await start(people.commenter);
+    await post(people.owner, { parentId: first.id, mentions: [people.commenter.id, people.viewer.id] });
+    expect(await told(people.commenter)).toEqual(["MENTION"]);
+    expect(await told(people.viewer)).toEqual(["MENTION"]);
+  });
+
+  it("goes on without someone who has left the board", async () => {
+    const first = await start(people.commenter);
+    await remove(people.commenter);
+    expect((await post(people.owner, { parentId: first.id })).status).toBe(201);
+    expect((await rows()).notifications).toBe(0);
+  });
+
+  it("refuses viewers, and threads that are unknown or on another board", async () => {
+    const other = await setupBoard(api);
+    const elsewhere = (await post(other.owner, {}, other.boardId)).body.comment;
+    const first = await start(people.owner);
+    expect((await post(people.viewer, { parentId: first.id })).status).toBe(403);
+    for (const parentId of [randomUUID(), elsewhere.id]) expect((await post(people.owner, { parentId })).status).toBe(404);
+    expect((await post(people.owner, { parentId: "x" })).status).toBe(400);
+    expect((await rows()).comments).toBe(1);
+  });
+
+  it("sent twice, it is one reply with one notification", async () => {
+    const first = await start(people.commenter);
+    const reply = { id: randomUUID(), parentId: first.id };
+    const answers = await Promise.all([1, 2, 3].map(() => post(people.owner, reply)));
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 200, 201]);
+    expect(await rows()).toEqual({ comments: 2, mentions: 0, notifications: 1 });
+  });
+});
+
 describe("sending the same comment twice", () => {
   it("creates one, whether one after the other or at once", async () => {
     const comment = { id: randomUUID(), mentions: [people.editor.id] };

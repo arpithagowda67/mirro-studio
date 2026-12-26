@@ -65,22 +65,21 @@ interface BoardInfo {
   role: Role | null;
 }
 
-/** Opens the AI panel beside the canvas, which stays usable meanwhile. */
-export function AiAssistant({ onShowComments, ...board }: BoardInfo & { onShowComments(): void }) {
-  const [open, setOpen] = useState(false);
-  if (open) return <AiPanel {...board} onShowComments={onShowComments} onClose={() => setOpen(false)} />;
+/** Opens the AI panel. Also there while another panel is open, whose place the AI then takes. */
+export function AiButton({ onOpen, className = "" }: { onOpen(): void; className?: string }) {
   return (
     <button
       type="button"
-      onClick={() => setOpen(true)}
-      className="absolute top-16 right-3 flex items-center gap-2 rounded-xl bg-brand px-3 py-2 text-sm font-medium text-white shadow-md hover:bg-brand-deep sm:top-auto sm:right-auto sm:bottom-4 sm:left-4"
+      onClick={onOpen}
+      className={`absolute top-16 right-3 flex items-center gap-2 rounded-xl bg-brand px-3 py-2 text-sm font-medium text-white shadow-md hover:bg-brand-deep sm:top-auto sm:right-auto sm:bottom-4 sm:left-4 ${className}`}
     >
       <Sparkles size={16} aria-hidden /> AI
     </button>
   );
 }
 
-function AiPanel({ boardId, role, onShowComments, onClose }: BoardInfo & { onShowComments(): void; onClose(): void }) {
+/** Beside the canvas, which stays usable meanwhile. */
+export function AiPanel({ boardId, role, onShowComments, onClose }: BoardInfo & { onShowComments(): void; onClose(): void }) {
   const { data, error, start, reload } = useJobs(boardId);
   const [shownId, setShownId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);

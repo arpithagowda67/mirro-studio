@@ -349,8 +349,35 @@ Local checks before the deployment:
   delay: the page of a removed person closes late, although the server refuses them at once.
 - **A test corrected:** "never joins with someone else's sign-in" took the token away only after cutting the network. A new attempt could begin just
   before, rightly with the person's own token. The order is now the other way round; it passed 300 times in a row.
-- **Staying awake, not proven yet:** 18 minutes after the last check the site answered in 0.4 s without having restarted. But it had also been
-  opened by hand in between, so this doesn't show that its own visits are enough.
+- **Staying awake:** after more than 20 minutes without visitors the site answered in 1.1 s and had not restarted.
+- **Afterwards on the same day:** `c5dfaf8` lets someone without a workspace create a board. `e9297a5` adds the demo without an account,
+  a dashboard that refreshes itself, a better "not found" page and a button that selects all notes.
+- **The critique worked live with the real Gemini** (3.2 s), after a first request had failed because Google was overloaded.
+
+## Final review on 26 Dec (locally)
+
+- **Contest endpoints**, called on the live site from a plain program: all fields, types, roles and wrong requests as described in the brief.
+  300 objects created with 30 requests at once, none lost.
+- **Live:** six browsers (one offline for a while) and 40 API requests wrote at once, and all 70 objects arrived once in every browser. Offline edits
+  during a restore and restoring a version worked too.
+- **Added:** replies in threads, with notifications. No migration.
+- **Fixed:** the AI button was hidden while the comments were open. Shadows of notes made panning slow when zoomed out: 18 → 60 frames per
+  second with 2,000 visible objects in Chrome.
+- All 759 automated tests passed (server 430, web 195, shared document 94, AI 40), and 139 browser checks.
+
+### Gap register
+
+| Priority | Gap | Decision |
+|---|---|---|
+| P2 | Edits made offline are lost if the tab closes before it reconnects | Documented. Storing them needs care with refused edits |
+| P2 | A board with 2,000 objects opens in about 2 s, not always less. Live on 26 Dec: median 1.88 s, but 2.45 s right after heavy use, with two visits above 7 s. The code's own steps take as long as on 25 Dec; the free server's 0.1 CPU is the limit | Documented with the numbers |
+| P2 | One live process; Redis bonus not built | Not planned on the free plan |
+| P3 | `npm audit` reports 4 findings, in Prisma's command-line tools (`effect`, `mysql2`). The app doesn't use MySQL | Wait for a Prisma 7 update; the offered fix is a breaking change |
+| P3 | No export, no templates | Optional in the brief |
+| P3 | Arrows are not attached to shapes; comments can't be resolved, edited or deleted | Documented |
+| P3 | A removed member's page closes late, although access ends at once | Documented |
+| P3 | Web pages on other addresses can't call the evaluation API (no CORS). Programs can | Not asked for in the brief |
+| P3 | No CI pipeline; Firefox, Safari and real phones untested | Documented |
 
 ## Voice notes (`apps/web/src/canvas/voice.ts`, `VoicePanel.tsx`): live since 26 Dec
 
@@ -491,7 +518,8 @@ automatic version during a deployment.
 - People are mentioned by an `@` and their full name, chosen from the list or typed. The panel says who will be notified. Among people with the
   same name, only one chosen from the list is.
 - **On phones** the panel covers the lower part of the board. To select something under it, drag the board up first.
-- Left out on purpose: replies, resolving, editing, deleting, marks on the canvas, email. There is no rate limit for comments.
+- **Threads** have one level. Everyone who has written in one is told about a reply.
+- Left out on purpose: resolving, editing, deleting, marks on the canvas, email. There is no rate limit for comments.
 - During a deployment two servers overlap for a moment. People on the one don't hear at once of comments made on the other, but see them when
   they reconnect or open the panel again.
 
@@ -775,6 +803,7 @@ Two people who apply the same result at the same moment both add it. The limit p
 |---|---|
 | GET `/health` | anyone |
 | POST `/auth/register`, `/auth/login` | anyone, rate limited |
+| POST `/auth/demo` | anyone, rate limited; makes a guest with a sample board |
 | GET, PATCH `/me`; POST `/me/password` | yourself |
 | GET, POST `/workspaces` | any user |
 | GET `/workspaces/:id` | member |
@@ -790,7 +819,7 @@ Two people who apply the same result at the same moment both add it. The limit p
 | POST `/boards/:id/versions` (`{id, name?}`), `.../versions/:versionId/restore` (`{restoreId}`) | editor |
 | DELETE `/boards/:id/versions/:versionId` (only those saved by hand) | owner |
 | GET `/boards/:id/comments` | viewer |
-| POST `/boards/:id/comments` (`{id, body, objectId?, mentions?}`) | commenter |
+| POST `/boards/:id/comments` (`{id, body, objectId?, parentId?, mentions?}`) | commenter |
 | GET `/notifications`; POST `/notifications/read` (`{ids?}`) | yourself |
 | PATCH `/boards/:id` | editor |
 | DELETE `/boards/:id` | owner |
@@ -810,7 +839,7 @@ Two people who apply the same result at the same moment both add it. The limit p
 
 ## Not built yet
 
-- Replies, resolving, editing and deleting comments.
+- Resolving, editing and deleting comments.
 - Offline editing that survives closing the tab. Editing during a lost connection works only while the tab stays open.
 - Arrows don't stay attached to shapes.
 - Saved objects of a type this version doesn't know are kept but not shown.
